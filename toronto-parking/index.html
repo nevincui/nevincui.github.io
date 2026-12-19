@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Toronto parking map</title>
+<meta name="claude:search" content="An interactive map of parking in Toronto: underground garages, surface lots, street parking and private garages, with estimated spots left and hourly rates. People filter by parking type, EV charging and price, set how long they will stay to see the total cost, and pick a destination to see the walk from each spot. Clean map-and-list layout in white, emerald and pink, like a city parking finder app.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--ink:light-dark(#0b0f0d,#eef6f1);--mute:light-dark(#5a655f,#9db3a7);--line:light-dark(#e4e9e6,#173326);--card:light-dark(#ffffff,#082419);--soft:light-dark(#f3f6f4,#0b2c1f);--em:#00a86b;--em-ink:light-dark(#007a4d,#3fd69a);--pink:#ffd6e0;--pink-ink:light-dark(#b0194b,#ff8fb0);--few:light-dark(#ff4f87,#ff6f9b);--r:18px;--font:"Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font);overflow-x:clip;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+h1,h2,h3{text-wrap:balance;margin:0;line-height:1.08}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+kbd{font:600 11px/1 var(--font);padding:4px 6px;border-radius:6px;background:var(--soft);border:1px solid var(--line);color:var(--mute)}
+.sq{border-radius:var(--r)}
+@supports (corner-shape:squircle){.sq,.card,.chip,.btn,.sheet,.toast,.cmd,.menu,.pin{corner-shape:squircle}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}::view-transition-group(*){animation:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(340px,430px) minmax(0,1fr);height:100dvh}
+.panel{display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:hidden;padding-left:var(--sal)}
+.top{display:flex;align-items:center;gap:12px;padding:calc(18px + var(--sat)) 20px 10px}
+.logo{flex:none;width:46px;height:46px;display:grid;place-items:center;background:var(--em);color:#fff;font-weight:800;font-size:28px}
+.top h1{font-size:clamp(24px,3vw,30px);font-weight:800;letter-spacing:-.02em}
+.top p{margin:2px 0 0;font-size:13px;color:var(--mute)}
+.cmdbtn{margin-left:auto;flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;border:1px solid var(--line);background:var(--card);border-radius:14px}
+.cmdbtn svg{width:18px;height:18px}
+@media (max-width:899px){
+ .app{display:block;height:auto}
+ .panel{border:0;overflow:visible;padding-right:var(--sar)}
+ .mapwrap{position:sticky!important;top:0;height:44vh!important;z-index:5}
+ .top{padding-top:16px}
+}
+</style>
+<div class="app" id="app">
+<aside class="panel" aria-label="Parking list and filters">
+ <header class="top">
+  <div class="logo sq" aria-hidden="true">P</div>
+  <div><h1>Park Toronto</h1><p>Every Green P lot and garage, plus street parking</p></div>
+  <button class="cmdbtn" id="cmdOpen" aria-label="Open command menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><kbd class="modk">⌘K</kbd></button>
+ </header>
+
+<style>
+.controls{padding:6px 20px 12px;display:grid;gap:12px;border-bottom:1px solid var(--line)}
+.search{position:relative}
+.search input{width:100%;min-height:48px;padding:0 44px 0 16px;border:1px solid var(--line);background:var(--soft);border-radius:14px;font-size:16px}
+.search kbd{position:absolute;right:12px;top:50%;transform:translateY(-50%)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--card);border-radius:999px;font-size:14px;font-weight:500;transition:background .18s,border-color .18s,color .18s}
+.chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.chip svg{width:16px;height:16px}
+.chip .k{font-size:11px;opacity:.6}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.field{display:grid;gap:4px;flex:1 1 150px}
+.field label,.lbl{font-size:13px;color:var(--mute);font-weight:500}
+.field select,.btn{min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:0 12px;font-size:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}
+.btn.primary{background:var(--em);border-color:var(--em);color:#fff}
+.dur{display:flex;align-items:center;gap:12px}
+.dur input{flex:1;accent-color:var(--em);height:44px}
+.dur output{min-width:66px;text-align:right;font-weight:700}
+.morewrap{position:relative}
+</style>
+ <div class="controls">
+  <div class="search"><input id="q" type="search" placeholder="Search a street or area" autocomplete="off" aria-label="Search parking"><kbd>/</kbd></div>
+  <div class="chips" id="kinds" role="group" aria-label="Parking type">
+   <button class="chip" data-kind="garage" aria-pressed="true">Garage / underground</button>
+   <button class="chip" data-kind="surface" aria-pressed="true">Surface lot</button>
+   <button class="chip" data-kind="street" aria-pressed="true">Street</button>
+   <button class="chip" data-kind="private" aria-pressed="true">Private garage</button>
+   <button class="chip" data-kind="other" aria-pressed="true">Other (TTC, hospital)</button>
+  </div>
+  <div class="chips">
+   <button class="chip" id="evT" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>EV charging <span class="k">E</span></button>
+   <button class="chip" id="favT" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>Favourites <span class="k">F</span></button>
+   <div class="morewrap"><button class="chip" id="moreB" aria-haspopup="menu" aria-expanded="false">More filters ▾</button></div>
+  </div>
+  <div class="dur"><span class="lbl">Staying</span><input id="dur" type="range" min="0.5" max="12" step="0.5" value="2" aria-label="How long you will park, in hours"><output id="durO">2 hr</output></div>
+  <div class="row">
+   <div class="field"><label for="dest">Going to</label><select id="dest"></select></div>
+   <div class="field"><label for="sort">Sort by</label><select id="sort">
+    <option value="best">Best match nearby</option><option value="cost">Cheapest</option><option value="spots">Most spots left</option><option value="walk">Shortest walk</option><option value="me">Closest to me</option></select></div>
+  </div>
+ </div>
+
+<style>
+.meta{display:flex;justify-content:space-between;gap:8px;padding:10px 20px;font-size:13px;color:var(--mute)}
+.meta b{color:var(--ink)}
+.note{margin:0 20px 8px;padding:10px 12px;background:var(--pink);color:#4a0d22;border-radius:12px;font-size:13px;line-height:1.4}
+.list{list-style:none;margin:0;padding:4px 12px calc(24px + var(--sab));overflow:auto;flex:1;display:grid;gap:8px;align-content:start}
+.list li{position:relative;view-transition-name:var(--vt)}
+.card{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;width:100%;text-align:left;padding:12px 52px 12px 12px;border:1px solid var(--line);background:var(--card);border-radius:16px;transition:border-color .15s,transform .15s}
+.card:hover,.card.on{border-color:var(--em)}
+.card:active{transform:scale(.985)}
+.thumb{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--em-ink)}
+.thumb svg{width:30px;height:30px}
+.name{display:block;font-weight:600;line-height:1.25}
+.sub{display:block;font-size:13px;color:var(--mute)}
+.nums{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:14px}
+.nums small{color:var(--mute);font-size:12px}
+.smp{background:var(--pink);color:#4a0d22;padding:0 6px;border-radius:6px;font-size:11px;font-weight:600}
+.sp{font-weight:700}.sp.plenty{color:var(--em-ink)}.sp.few{color:var(--pink-ink)}
+.fav{position:absolute;right:6px;top:6px;width:44px;height:44px;border:0;background:none;display:grid;place-items:center;color:var(--mute);border-radius:12px}
+.fav svg{width:22px;height:22px;transition:transform .2s}
+.fav[aria-pressed=true]{color:var(--few)}
+.fav[aria-pressed=true] svg{transform:scale(1.12)}
+.sk{height:90px;border-radius:16px;background:linear-gradient(90deg,var(--soft) 30%,var(--line) 50%,var(--soft) 70%) 0 0/300% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-150% 0}}
+.empty{padding:30px 12px;text-align:center;color:var(--mute)}
+</style>
+ <div class="meta"><span id="count" aria-live="polite">Loading parking…</span><span id="upd"></span></div>
+ <p class="note">Green P lots, garages and TTC lots come from the City of Toronto's open data, with 2019 rates, so check prices on arrival. Street parking and private garages marked Sample are illustrative. Spots left are estimates, not live counts.</p>
+ <ul class="list" id="list" aria-label="Parking results">
+  <li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li>
+ </ul>
+</aside>
+
+<style>
+.mapwrap{position:relative;height:100dvh}
+#map{position:absolute;inset:0;background:light-dark(#eef3f0,#0a2017)}
+.leaflet-container{font-family:var(--font)}
+.mapbtns{position:absolute;right:calc(14px + var(--sar));top:calc(14px + var(--sat));z-index:500;display:grid;gap:8px}
+.mbtn{width:48px;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;box-shadow:0 4px 14px #0002;position:relative}
+.mbtn svg{width:22px;height:22px}
+.mbtn kbd{position:absolute;left:-30px;top:50%;transform:translateY(-50%);opacity:0;transition:opacity .15s;pointer-events:none}
+.mbtn:hover kbd{opacity:1}
+.pickbar{position:absolute;left:50%;top:calc(14px + var(--sat));transform:translateX(-50%);z-index:500;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;font-weight:600;display:none}
+.pickbar.on{display:block}
+.mapnote{position:absolute;left:calc(12px + var(--sal));bottom:calc(12px + var(--sab));z-index:500;max-width:300px;background:var(--card);border:1px solid var(--line);padding:8px 10px;border-radius:12px;font-size:12px;color:var(--mute);display:none}
+.mapnote.on{display:block}
+.pin{display:inline-grid;place-items:center;min-width:34px;height:28px;padding:0 7px;border-radius:10px;font:700 13px/1 var(--font);font-variant-numeric:tabular-nums;background:var(--card);color:var(--ink);border:2px solid var(--ink);box-shadow:0 2px 8px #0003;transform:translate(-50%,-100%);transition:transform .18s}
+.pin.plenty{background:var(--em);border-color:var(--em);color:#fff}
+.pin.few{background:var(--pink);border-color:var(--few);color:#4a0d22}
+.pin.street{border-radius:999px}
+.pin.sel{transform:translate(-50%,-100%) scale(1.3);z-index:1000;outline:3px solid var(--ink)}
+.leaflet-div-icon{background:none;border:0}
+.dot{width:18px;height:18px;border-radius:50%;background:#2f7bff;border:3px solid #fff;box-shadow:0 0 0 6px #2f7bff33;transform:translate(-50%,-50%)}
+.flag{transform:translate(-50%,-100%);background:var(--ink);color:var(--bg);font:700 12px var(--font);padding:6px 9px;border-radius:10px;white-space:nowrap}
+.stlbl{font:600 11px var(--font);color:light-dark(#6c7a72,#7f9a8c);white-space:nowrap;transform:translate(-50%,-50%)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
+</style>
+<main class="mapwrap" aria-label="Map">
+ <div id="map"></div>
+ <div class="pickbar" id="pickbar">Tap the map to set your destination · Esc to cancel</div>
+ <div class="mapbtns">
+  <button class="mbtn" id="nearB" aria-label="Find parking near me"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg><kbd>N</kbd></button>
+  <button class="mbtn" id="pickB" aria-label="Pick destination on map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 21V4h11l-2 4 2 4H5"/></svg><kbd>D</kbd></button>
+ </div>
+ <div class="mapnote" id="mapnote">Simplified street sketch. Full map tiles load on the hosted version of this app.</div>
+</main>
+</div>
+
+<style>
+.scrim{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:900;transition:opacity .3s}
+.scrim.on{pointer-events:auto}
+.sheet{position:fixed;z-index:950;left:0;right:0;bottom:0;max-height:88dvh;overflow:auto;overscroll-behavior:contain;background:var(--card);border-radius:24px 24px 0 0;box-shadow:0 -10px 40px #0003;transform:translateY(105%);transition:transform .42s cubic-bezier(.2,.9,.25,1);padding:0 20px calc(24px + var(--sab));touch-action:pan-y}
+.sheet.dragging{transition:none}
+@media (min-width:900px){.sheet{left:auto;right:24px;bottom:24px;width:420px;border-radius:24px;max-height:calc(100dvh - 48px)}}
+.grab{position:sticky;top:0;background:var(--card);padding:10px 0 6px;display:grid;place-items:center;cursor:grab;touch-action:none;z-index:2}
+.grab i{width:44px;height:5px;border-radius:5px;background:var(--line)}
+.hero{position:relative;height:120px;border-radius:18px;overflow:hidden;margin-bottom:14px;background:var(--soft)}
+.hero .ph{position:absolute;inset:0;filter:blur(18px);transform:scale(1.15);transition:opacity .5s}
+.hero svg{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s}
+.hero.ld .ph{opacity:0}.hero.ld svg{opacity:1}
+.dh{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.dh h2{font-size:clamp(24px,4vw,30px);font-weight:800;letter-spacing:-.02em}
+.dh .x{flex:none;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:20px}
+.tag{display:inline-block;margin-top:6px;font-size:13px;color:var(--mute)}
+.big{display:flex;align-items:baseline;gap:10px;margin:16px 0 4px}
+.big b{font-size:52px;line-height:1;font-weight:800;letter-spacing:-.03em}
+.big span{color:var(--mute)}
+.trend{font-size:14px;font-weight:600}
+.bars{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;align-items:end;height:64px;margin:14px 0 4px}
+.bars i{background:var(--line);border-radius:3px 3px 0 0}
+.bars i.now{background:var(--em)}
+.ax{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0}
+.fact{background:var(--soft);border-radius:14px;padding:10px 12px}
+.fact small{display:block;font-size:12px;color:var(--mute)}
+.fact b{font-size:18px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts .btn{flex:1 1 120px;justify-content:center;text-decoration:none;color:inherit}
+.acts .btn.primary{color:#fff}
+.fine{font-size:12px;color:var(--mute);margin-top:12px}
+</style>
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="dTitle" aria-hidden="true"><div class="grab" id="grab"><i></i></div><div id="sheetBody"></div></section>
+
+<style>
+.toasts{position:fixed;z-index:1200;left:50%;transform:translateX(-50%);bottom:calc(20px + var(--sab));display:grid;gap:8px;width:min(440px,calc(100vw - 24px))}
+.toast{display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--bg);padding:10px 10px 10px 16px;border-radius:16px;box-shadow:0 8px 30px #0004;font-size:14px;touch-action:pan-y;transition:transform .3s,opacity .3s;animation:tin .3s}
+@keyframes tin{from{transform:translateY(20px);opacity:0}}
+.toast span{flex:1}
+.toast button{min-height:40px;border:0;border-radius:10px;padding:0 14px;background:var(--em);color:#fff;font-weight:700}
+.menu{position:fixed;z-index:1100;min-width:200px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px #0003;padding:6px;display:none}
+.menu.on{display:block}
+.mi{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:44px;padding:0 12px;border:0;background:none;border-radius:10px;text-align:left;font-size:15px}
+.mi:hover,.mi.hl{background:var(--soft)}
+.mi[aria-checked=true]::after{content:"✓";color:var(--em-ink);font-weight:800}
+.cmdwrap{position:fixed;inset:0;z-index:1300;display:none;place-items:start center;padding:12vh 12px 0;background:#0006}
+.cmdwrap.on{display:grid}
+.cmd{width:min(560px,100%);background:var(--card);border-radius:20px;box-shadow:0 20px 60px #0005;overflow:hidden}
+.cmd input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:18px 20px;font-size:17px;outline:none}
+.cmd ul{list-style:none;margin:0;padding:6px;max-height:50vh;overflow:auto}
+.cmd li{display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:46px;padding:0 14px;border-radius:12px;cursor:pointer}
+.cmd li[aria-selected=true]{background:var(--soft)}
+.cmd li small{color:var(--mute);font-size:12px}
+.cmd .hint{display:flex;gap:14px;padding:10px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--mute);flex-wrap:wrap}
+</style>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="menu" id="moreM" role="menu">
+ <button class="mi" data-sub="clr" role="menuitem" aria-haspopup="menu">Height clearance <span>›</span></button>
+ <button class="mi" data-sub="spt" role="menuitem" aria-haspopup="menu">Spots left <span>›</span></button>
+ <button class="mi" data-sub="prc" role="menuitem" aria-haspopup="menu">Price per hour <span>›</span></button>
+</div>
+<div class="menu" id="sub-clr" role="menu"></div>
+<div class="menu" id="sub-spt" role="menu"></div>
+<div class="menu" id="sub-prc" role="menu"></div>
+<div class="cmdwrap" id="cmdW"><div class="cmd" role="dialog" aria-label="Command menu"><input id="cmdQ" placeholder="Search parking, places or actions…" autocomplete="off" aria-controls="cmdL"><ul id="cmdL" role="listbox"></ul><div class="hint"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>Esc</kbd> close</span><span><kbd>/</kbd> search</span><span><kbd>E</kbd> EV</span><span><kbd>F</kbd> favourites</span><span><kbd class="modk">⌘Z</kbd> undo</span></div></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ---------- data ----------
+   Green P lots and garages: City of Toronto Open Data, "Green P Parking" (2019 release, now retired).
+   Row: [id, name, note, lat, lng, kind, op, cap, half ($/30 min), day max, night max, weekday flat, weekend free, clearance m, demand profile, area, under construction]
+   Street parking, private garages and the hospital lot are illustrative samples (the city publishes no open list of these). */
+const GREENP=[["gp1","20 Charles Street East","",43.66928,-79.38529,"garage","Green P",641,2.5,14.0,6.0,0,0,2.0,"mid","Church-Wellesley",0],["gp3","13 Isabella Street","",43.66758,-79.38471,"surface","Green P",33,3.0,0,10.0,0,0,0,"mid","Church-Wellesley",0],["gp5","15 Wellesley Street East","",43.66484,-79.38359,"surface","Green P",135,3.0,20.0,9.0,0,0,0,"core","Church-Wellesley",0],["gp11","21 Pleasant Blvd.","",43.68709,-79.39285,"garage","Green P",557,3.0,14.0,6.0,0,0,1.9,"mid","Deer Park",0],["gp12","30 Alvin Avenue","",43.68919,-79.3927,"surface","Green P",188,3.5,25.0,6.0,0,0,2.67,"mid","Deer Park",0],["gp13","20 Delisle Avenue","",43.689,-79.39559,"garage","Green P",238,3.0,15.0,6.0,0,0,2.1,"mid","Deer Park",0],["gp17","716 Pape Avenue","",43.67971,-79.34538,"surface","Green P",70,1.75,9.0,5.0,0,0,0,"mid","The Danforth",0],["gp18","351 Keele Street","",43.66458,-79.46399,"surface","Green P",77,1.5,6.0,4.0,0,0,0,"res","The Junction",0],["gp19","385 Pacific Avenue","",43.66474,-79.46812,"surface","Green P",71,1.5,9.0,4.0,0,0,0,"res","The Junction",0],["gp20","101 Cedarvale Avenue","",43.68654,-79.31096,"surface","Green P",37,1.5,7.0,3.0,0,0,0,"res","The Beaches",0],["gp21","72 Amroth Avenue","",43.68538,-79.31171,"surface","Green P",54,1.5,6.0,3.0,0,0,0,"res","The Beaches",0],["gp26","37 Queen Street East","",43.6527,-79.37722,"garage","Green P",620,3.5,30.0,7.0,0,0,2.0,"core","Downtown core",0],["gp28","670 Pape Avenue","",43.67815,-79.34477,"surface","Green P",76,1.5,8.0,5.0,0,0,0,"mid","The Danforth",0],["gp29","75 Holly Street","",43.70647,-79.39635,"garage","Green P",460,2.0,15.0,6.0,0,0,1.93,"res","Yonge-Eglinton",0],["gp34","20 Dundas Square","",43.656,-79.37993,"garage","Green P",253,3.0,22.0,9.0,0,0,2.1,"core","Downtown core",0],["gp36","110 Queen Street West (Nathan Phillips Square Garage)","Reduced parking \u00b7 Sept. to Dec.",43.6517,-79.3837,"garage","Green P",2027,3.5,20.0,6.0,0,0,1.93,"core","Downtown core",0],["gp39","20 Castlefield Avenue","",43.71183,-79.40008,"surface","Green P",163,3.0,17.0,9.0,0,0,0,"res","Yonge-Eglinton",0],["gp41","7 Norton Avenue","",43.67836,-79.44388,"surface","Green P",64,1.75,9.0,4.0,0,0,0,"mid","St. Clair West",0],["gp42","91 Via Italia","",43.67682,-79.44524,"garage","Green P",169,1.0,0,0,0,0,1.9,"mid","St. Clair West",0],["gp43","2 Church Street (St. Lawrence Garage)","",43.64644,-79.37307,"garage","Green P",2008,2.5,15.0,7.0,0,0,1.98,"core","St. Lawrence",0],["gp44","14 Fuller Avenue","",43.64079,-79.43954,"surface","Green P",53,1.5,6.0,4.0,0,0,2.13,"mid","Roncesvalles",0],["gp45","111 Broadview Avenue","",43.65918,-79.34977,"surface","Green P",92,1.0,0,6.0,0,0,2.6,"mid","Riverdale",0],["gp47","125 Burnaby Blvd","",43.70444,-79.41208,"surface","Green P",154,1.5,9.0,5.0,0,0,2.67,"res","Forest Hill",0],["gp48","85 Lee Avenue","",43.67046,-79.29796,"surface","Green P",68,1.5,8.0,4.0,0,0,2.67,"res","The Beaches",0],["gp49","30 Roehampton Avenue","",43.70828,-79.39779,"garage","Green P",153,2.5,18.0,6.0,0,0,2.2,"res","Yonge-Eglinton",0],["gp51","365 Lippincott Street","",43.66505,-79.40966,"surface","Green P",144,2.0,12.0,10.0,0,0,2.67,"mid","The Annex",0],["gp52","40 York Street","",43.64554,-79.38272,"garage","Green P",312,4.0,25.0,9.0,0,0,1.9,"core","Downtown core",0],["gp53","803 Richmond Street West","",43.64455,-79.41078,"surface","Green P",49,2.0,0,10.0,0,0,0,"mid","Queen West",0],["gp55","23 Bedford Park Avenue","",43.72677,-79.40433,"surface","Green P",42,1.0,0,3.0,0,0,0,"res","Lawrence Park",0],["gp58","9 Bedford Road","",43.66896,-79.39712,"garage","Green P",399,3.0,14.0,8.0,0,0,1.95,"mid","Yorkville",0],["gp64","265 Durie Street","",43.65088,-79.47901,"surface","Green P",155,1.5,8.0,5.0,0,0,0,"res","Bloor West Village",0],["gp68","20 St. Andrew Street (Kensington Garage)","",43.6543,-79.40008,"garage","Green P",450,2.5,8.0,6.0,0,0,1.9,"core","Kensington-Chinatown",0],["gp71","35 Bellevue Avenue","",43.65418,-79.40318,"surface","Green P",91,2.5,20.0,6.0,0,0,2.67,"core","Kensington-Chinatown",0],["gp78","35 Erindale Avenue","",43.67732,-79.35747,"surface","Green P",93,2.0,14.0,7.0,0,0,0,"mid","The Danforth",0],["gp79","405 Sherbourne Street","",43.66452,-79.3735,"surface","Green P",110,1.75,9.0,5.0,0,0,0,"core","Church-Wellesley",0],["gp80","400 Keele Street","",43.66611,-79.46505,"surface","Green P",35,1.25,5.0,3.0,0,0,0,"res","The Junction",0],["gp81","695 Lansdowne Avenue","",43.65897,-79.44274,"surface","Green P",40,1.5,7.0,3.0,0,0,0,"mid","Bloorcourt",0],["gp82","9 Emerson Ave.","",43.65941,-79.44014,"surface","Green P",56,1.25,5.0,3.0,0,0,0,"mid","Bloorcourt",0],["gp84","9 Salem Avenue","",43.66101,-79.43167,"surface","Green P",35,1.25,6.0,2.5,0,0,0,"mid","Bloorcourt",0],["gp85","557 Palmerston Avenue","",43.66504,-79.41358,"surface","Green P",55,2.0,10.0,6.0,0,0,0,"mid","The Annex",0],["gp87","14 Arundel Avenue","",43.67846,-79.35122,"surface","Green P",83,1.5,0,6.0,0,0,0,"mid","The Danforth",0],["gp88","25 Ferrier Avenue","",43.67901,-79.34838,"surface","Green P",47,1.5,9.0,6.0,0,0,0,"mid","The Danforth",0],["gp89","20 Eaton Avenue","",43.67995,-79.34395,"surface","Green P",70,1.5,8.0,4.0,0,0,0,"mid","The Danforth",0],["gp90","17 Eaton Avenue","",43.68008,-79.3432,"surface","Green P",30,1.5,8.0,4.0,0,0,0,"mid","The Danforth",0],["gp91","265 Armadale Avenue","",43.65028,-79.48304,"surface","Green P",148,1.5,7.0,4.0,0,0,0,"res","Bloor West Village",0],["gp93","675 Manning Avenue","",43.66465,-79.41601,"surface","Green P",49,2.0,9.0,6.0,0,0,0,"mid","Little Italy",0],["gp96","10 Portland Street","",43.64164,-79.39916,"garage","Green P",37,2.0,17.0,5.0,0,0,2.1,"core","King West",0],["gp104","745 Ossington Avenue, 16 Carling Avenue","",43.66243,-79.42565,"surface","Green P",45,2.0,10.0,6.0,0,0,0,"mid","Bloorcourt",0],["gp106","15 Denison Avenue","",43.64841,-79.40031,"surface","Green P",120,2.0,0,8.0,0,0,0,"core","King West",0],["gp107","251 MacPherson Avenue","",43.67738,-79.40035,"surface","Green P",40,1.0,0,3.0,0,0,0,"mid","Summerhill",0],["gp109","51 Aberdeen Avenue","",43.6647,-79.36905,"surface","Green P",35,2.0,12.0,8.0,0,0,0,"mid","Cabbagetown",0],["gp110","1612 Danforth Avenue","",43.68358,-79.323,"surface","Green P",25,1.5,9.0,4.0,0,0,0,"res","The Danforth",1],["gp111","74 Clinton Street","",43.65616,-79.41448,"garage","Green P",79,1.5,8.0,8.0,0,0,1.93,"mid","Little Italy",0],["gp116","255 Kennedy Avenue","",43.65168,-79.47512,"surface","Green P",56,1.5,0,4.0,0,0,0,"res","Bloor West Village",0],["gp125","323 Richmond Street East","",43.65338,-79.36858,"garage","Green P",258,2.5,18.0,8.0,0,0,1.93,"core","St. Lawrence",0],["gp130","7 Bartlett Avenue","",43.6609,-79.43301,"surface","Green P",37,1.0,0,3.0,0,0,0,"mid","Bloorcourt",0],["gp131","912 Eglinton Avenue West","",43.70054,-79.42807,"surface","Green P",26,1.25,0,5.0,0,0,0,"res","Forest Hill",0],["gp133","20 Prescott Avenue","",43.67514,-79.45751,"surface","Green P",7,1.0,0,0,0,0,0,"res","The Junction",0],["gp137","77 Gough Avenue","",43.67948,-79.34629,"surface","Green P",17,1.5,8.0,6.0,0,0,0,"mid","The Danforth",0],["gp139","6 Sherwood Avenue","",43.71375,-79.39921,"surface","Green P",46,2.0,12.0,6.0,0,0,2.0,"res","Yonge-Eglinton",0],["gp141","141 Greenlaw Avenue","",43.6762,-79.44774,"surface","Green P",53,1.0,0,4.0,0,0,0,"res","St. Clair West",0],["gp142","31 Langford Avenue","",43.68061,-79.34075,"surface","Green P",27,1.5,8.0,5.0,0,0,0,"mid","The Danforth",0],["gp143","265 Willard Avenue","",43.65043,-79.48177,"surface","Green P",88,1.5,0,5.0,0,0,0,"res","Bloor West Village",0],["gp144","376 Clinton Street","",43.66444,-79.41758,"surface","Green P",33,1.5,0,5.0,0,0,0,"mid","Little Italy",0],["gp146","573 Gerrard Street East","",43.6652,-79.35316,"surface","Green P",37,1.0,6.0,4.0,0,0,0,"mid","Riverdale",0],["gp149","12 Woodycrest Avenue","",43.68035,-79.34234,"surface","Green P",35,1.5,8.0,4.0,0,0,0,"mid","The Danforth",0],["gp150","40 Larch Street","",43.65295,-79.39702,"garage","Green P",357,2.0,8.0,6.0,0,0,2.0,"core","Kensington-Chinatown",0],["gp152","25 Glenforest Road","",43.73027,-79.40273,"surface","Green P",26,1.5,0,5.0,0,0,0,"res","Lawrence Park",0],["gp155","995 Eglinton Avenue West","",43.69961,-79.43113,"surface","Green P",33,1.25,7.0,6.0,0,0,0,"res","Oakwood-Vaughan",0],["gp156","18 Ferrier Avenue","",43.67894,-79.3488,"surface","Green P",23,1.5,9.0,6.0,0,0,0,"mid","The Danforth",0],["gp157","709 Millwood Road","",43.70418,-79.37405,"garage","Green P",20,1.0,0,4.0,0,0,1.98,"res","Leaside",0],["gp158","1325 Queen Street West","",43.64095,-79.43386,"surface","Green P",32,1.5,8.0,5.0,0,0,0,"mid","Liberty Village",0],["gp161","30 St. Clair Avenue West","",43.68801,-79.39547,"garage","Green P",173,2.0,20.0,6.0,0,0,0,"mid","Deer Park",0],["gp164","453 Spadina Road","",43.68954,-79.41295,"surface","Green P",55,1.5,14.0,5.0,0,0,0,"mid","Forest Hill",0],["gp167","18 Ossington Avenue","",43.64466,-79.41929,"surface","Green P",20,1.5,0,6.0,0,0,0,"mid","Queen West",0],["gp168","146 Harrison Street","",43.65042,-79.4244,"surface","Green P",79,1.5,8.0,0,0,0,0,"mid","Queen West",0],["gp170","117 Hammersmith Avenue","",43.67171,-79.29436,"surface","Green P",30,1.5,8.0,5.0,0,0,0,"res","The Beaches",0],["gp171","730 Mt. Pleasant Road","",43.7067,-79.38975,"garage","Green P",53,2.0,12.0,9.0,0,0,2.1,"res","Yonge-Eglinton",0],["gp173","737 Rhodes Avenue","",43.68293,-79.32448,"surface","Green P",24,1.5,0,4.0,0,0,0,"mid","The Danforth",0],["gp174","151 Hiawatha Road","",43.6726,-79.32294,"surface","Green P",50,1.0,6.0,5.0,0,0,0,"mid","Leslieville",0],["gp178","650 Mt. Pleasant Road","",43.70476,-79.38896,"garage","Green P",68,1.5,10.0,6.0,0,0,2.1,"res","Yonge-Eglinton",0],["gp179","653 Gerrard Street East","",43.66578,-79.35019,"surface","Green P",30,1.0,0,4.0,0,0,2.15,"mid","Riverdale",0],["gp180","268 Rhodes Ave","",43.67205,-79.32037,"surface","Green P",38,1.0,4.0,4.0,0,0,2.15,"mid","Leslieville",0],["gp181","1155 King Street West","",43.63786,-79.42401,"surface","Green P",269,2.0,14.0,6.0,0,0,0,"event","Liberty Village",0],["gp183","166 Woodbine Ave","",43.66825,-79.30623,"surface","Green P",21,1.0,5.0,3.0,0,0,0,"res","The Beaches",0],["gp184","192 Boardwalk Dr","",43.668,-79.30738,"surface","Green P",24,1.0,4.0,3.0,0,0,0,"res","The Beaches",0],["gp185","116 Joseph Duggan Rd","",43.66772,-79.30852,"surface","Green P",24,1.0,5.0,3.0,0,0,0,"res","The Beaches",0],["gp186","118 Sarah Ashbridge Ave","",43.66745,-79.30949,"surface","Green P",24,1.0,5.0,3.0,0,0,0,"res","The Beaches",0],["gp187","116 Winners Circle","",43.66711,-79.31074,"surface","Green P",10,1.0,5.0,3.0,0,0,0,"res","The Beaches",0],["gp188","157 Beatrice Street","",43.65467,-79.41641,"surface","Green P",18,1.5,0,0,0,0,2.0,"mid","Little Italy",0],["gp193","1675 Lakeshore Blvd. E. (Parks)","",43.66242,-79.31119,"surface","Green P",292,1.0,0,5.0,0,0,0,"park","The Beaches",0],["gp194","20 Ashbridges Bay Park Road (Parks)","",43.66006,-79.31136,"surface","Green P",270,1.0,0,5.0,0,0,0,"park","The Beaches",0],["gp195","15 Price St","",43.67981,-79.39001,"surface","Green P",71,1.5,0,5.0,0,0,2.2,"mid","Summerhill",0],["gp200","1167 Eastern Avenue","",43.66599,-79.31305,"surface","Green P",66,1.0,4.0,4.0,0,0,2.1,"mid","The Beaches",0],["gp202","1141 Eastern Avenue","",43.66566,-79.31408,"surface","Green P",18,1.0,4.0,4.0,0,0,2.1,"mid","The Beaches",0],["gp204","1117 Dundas Street West","",43.64927,-79.42014,"surface","Green P",37,1.5,0,6.0,0,0,0,"mid","Queen West",0],["gp205","465 Huron Street","",43.66778,-79.40165,"surface","Green P",15,2.0,16.0,6.0,0,0,0,"mid","The Annex",0],["gp206","2001 Lake Shore Blvd. West (Parks)","",43.6341,-79.46904,"surface","Green P",185,1.0,0,5.0,0,0,0,"park","High Park",0],["gp207","2001 Lake Shore Blvd. West (Parks)","",43.63712,-79.46227,"surface","Green P",187,1.0,0,5.0,0,0,0,"park","High Park",0],["gp208","1575 Lake Shore Blvd. W. (Parks)","",43.63747,-79.4513,"surface","Green P",193,1.0,0,5.0,0,0,0,"park","Roncesvalles",0],["gp209","300 Remembrance Drive","",43.63309,-79.40874,"surface","Green P",65,1.0,0,0,0,0,0,"event","Fort York",0],["gp210","1275 Lakeshore Blvd. W. (Parks)","",43.63386,-79.43827,"surface","Green P",120,1.0,0,5.0,0,0,0,"park","Liberty Village",0],["gp212","363 Adelaide Street West","",43.64671,-79.39491,"surface","Green P",23,3.5,0,10.0,0,0,2.1,"core","King West",0],["gp215","74 Yorkville Avenue","",43.67094,-79.39222,"garage","Green P",172,3.5,22.0,10.0,0,0,2.2,"mid","Yorkville",0],["gp216","205 McCaul Street","",43.65723,-79.39248,"surface","Green P",38,3.0,0,8.0,0,0,2.13,"core","Kensington-Chinatown",0],["gp217","1445 Bathurst Street","",43.6825,-79.41787,"surface","Green P",25,1.5,10.0,3.0,0,0,2.2,"mid","Forest Hill",0],["gp218","3354 Dundas Street West","",43.66567,-79.4819,"surface","Green P",13,1.0,6.0,3.0,0,0,0,"res","The Junction",0],["gp219","87 Richmond Street East","",43.65246,-79.37433,"surface","Green P",20,2.5,0,5.0,0,0,2.15,"core","St. Lawrence",0],["gp220","789 St. Clair Avenue West","",43.68074,-79.42963,"surface","Green P",18,1.0,0,5.0,0,0,0,"mid","St. Clair West",0],["gp223","1501 Yonge Street","",43.68926,-79.39427,"surface","Green P",37,2.0,0,6.0,0,0,0,"mid","Deer Park",0],["gp224","34 Hanna Avenue","",43.63824,-79.41981,"surface","Green P",184,2.0,12.0,6.0,0,0,2.1,"mid","Liberty Village",0],["gp225","80 Clinton Street","",43.65635,-79.41455,"surface","Green P",25,1.5,6.0,8.0,0,0,0,"mid","Little Italy",0],["gp226","646 St. Clair Avenue West","",43.6821,-79.4242,"surface","Green P",18,1.25,7.0,4.0,0,0,0,"mid","St. Clair West",0],["gp227","105 Spadina Avenue","",43.64668,-79.39523,"surface","Green P",14,3.5,0,10.0,0,0,0,"core","King West",0],["gp228","11 Kenwood Avenue","",43.68298,-79.42207,"surface","Green P",25,1.5,10.0,4.0,0,0,0,"mid","Forest Hill",0],["gp229","110 Dovercourt Road","",43.64384,-79.42276,"surface","Green P",8,1.5,0,6.0,0,0,0,"mid","Liberty Village",0],["gp230","31A Parliament Street","",43.64955,-79.36169,"surface","Green P",230,2.25,0,0,0,0,0,"core","Distillery-Corktown",0],["gp231","19 Spadina Road","",43.66797,-79.40422,"surface","Green P",65,2.0,12.0,6.0,0,0,0,"mid","The Annex",0],["gp233","44 Parliament Street","",43.65036,-79.36244,"surface","Green P",120,2.5,18.0,9.0,0,0,0,"core","Distillery-Corktown",0],["gp235","2201 Dundas Street West","",43.65339,-79.45132,"surface","Green P",10,1.5,0,0,0,0,0,"mid","Roncesvalles",0],["gp238","9 Madison Ave.","",43.66756,-79.4028,"surface","Green P",38,2.0,12.0,6.0,0,0,0,"mid","The Annex",0],["gp240","700 St. Clair Ave West","",43.68186,-79.42654,"surface","Green P",18,1.5,8.0,5.0,0,0,0,"mid","St. Clair West",0],["gp241","9 Bonar Place","",43.65278,-79.43382,"surface","Green P",34,1.0,0,0,0,0,0,"mid","Bloorcourt",0],["gp243","115 Unwin Avenue","",43.64142,-79.34189,"surface","Green P",123,1.0,0,0,0,0,0,"mid","Port Lands",0],["gp244","1439 Danforth Avenue","",43.68265,-79.32632,"surface","Green P",20,1.5,9.0,5.0,0,0,0,"mid","The Danforth",0],["gp246","31 Blackthorn Ave","",43.67546,-79.45828,"surface","Green P",37,1.0,0,0,0,0,0,"res","The Junction",0],["gp248","136 Broadview Avenue","",43.65982,-79.35037,"surface","Green P",22,1.5,0,5.0,0,0,0,"mid","Riverdale",0],["gp249","1670 Bayview Ave","",43.7074,-79.37654,"surface","Green P",33,2.0,10.0,9.0,0,0,0,"res","Leaside",0],["gp251","201 Claremont Street","",43.65166,-79.41125,"surface","Green P",43,1.0,0,5.0,0,0,2.15,"mid","Little Italy",0],["gp252","154 Westmount Avenue","",43.67891,-79.44225,"surface","Green P",14,1.25,0,4.0,0,0,0,"mid","St. Clair West",0],["gp256","1624 Queen Street West","",43.63953,-79.44244,"surface","Green P",33,1.0,6.0,4.0,0,0,0,"mid","Roncesvalles",0],["gp259","4 Spadina Road","",43.66688,-79.40412,"surface","Green P",51,1.5,12.0,6.0,0,0,0,"mid","The Annex",0],["gp260","94 Northcliffe Blvd.","",43.67781,-79.44066,"surface","Green P",13,1.25,7.0,0,0,0,0,"mid","St. Clair West",0],["gp261","45 Abell Street","",43.6419,-79.42387,"garage","Green P",124,1.5,10.0,6.0,0,0,2.15,"mid","Liberty Village",0],["gp263","130 Elizabeth Street","Toronto Coach Terminal",43.65563,-79.38579,"surface","Green P",27,4.0,0,0,0,0,0,"core","Downtown core",0],["gp266","250 Fort York Blvd.","",43.63721,-79.40646,"surface","Green P",49,1.0,0,0,0,0,0,"event","Fort York",0],["gp267","70 Distillery Lane","",43.65012,-79.35753,"garage","Green P",103,2.25,0,0,0,0,2.1,"core","Distillery-Corktown",0],["gp268","271 Front Street East","",43.65125,-79.36297,"surface","Green P",83,2.5,14.0,7.0,0,0,0,"core","Distillery-Corktown",0],["gp269","1010 Yonge St.","",43.67594,-79.38944,"surface","Green P",48,1.5,12.0,5.0,0,0,0,"mid","Summerhill",0],["gp271","800 Fleet Street","",43.63682,-79.40971,"surface","Green P",94,1.0,0,0,0,0,0,"event","Fort York",0],["gp275","1030 King Street West","Garage entrance via Shank St.",43.64191,-79.41624,"garage","Green P",152,1.5,8.0,0,0,0,0,"mid","Queen West",0],["gp277","242 Danforth Avenue","",43.67705,-79.35487,"surface","Green P",19,2.0,0,6.0,0,0,0,"mid","The Danforth",0],["gp279","287 Rushton Road","",43.68184,-79.4277,"surface","Green P",16,1.5,0,0,0,0,0,"mid","St. Clair West",0],["gp282","838 Broadview Ave.","",43.6785,-79.35887,"surface","Green P",11,1.0,0,0,0,0,0,"mid","The Danforth",0],["gp283","100 Cooperage Street","",43.65357,-79.35721,"garage","Green P",86,1.5,0,0,0,0,0,"mid","Distillery-Corktown",0],["gp284","83 Tannery Road","",43.65392,-79.35492,"garage","Green P",27,1.5,0,0,0,0,0,"mid","Distillery-Corktown",0],["gp285","40 Rolling Mills Rd.","",43.65266,-79.35574,"garage","Green P",25,1.5,0,0,0,0,0,"mid","Distillery-Corktown",0],["gp286","51 Dockside Dr.","",43.64382,-79.36587,"garage","Green P",307,2.0,16.0,6.0,0,0,2.05,"core","St. Lawrence",0],["gp287","1091 Eastern Avenue","",43.6646,-79.31823,"surface","Green P",45,1.0,9.0,0,0,0,0,"mid","Leslieville",0],["gp288","292 Brunswick Avenue","",43.66537,-79.40764,"surface","Green P",19,2.0,0,0,0,0,0,"mid","The Annex",0],["gp289","373 Front Street East","",43.65219,-79.35942,"surface","Green P",450,2.0,0,0,0,0,0,"core","Distillery-Corktown",0],["gp291","320 Tweedsmuir Avenue","",43.68586,-79.41434,"garage","Green P",26,1.25,10.0,5.0,0,0,2.1,"mid","Forest Hill",0],["gp300","185 Queens Quay East","",43.64434,-79.36626,"surface","Green P",83,2.0,14.0,8.0,0,0,0,"core","St. Lawrence",0],["gp302","545 Lake Shore Boulevard West","",43.63646,-79.39869,"surface","Green P",110,3.0,0,0,0,0,0,"event","Fort York",0],["gp303","136 Wineva Ave.","",43.67125,-79.29596,"surface","Green P",28,1.25,0,0,0,0,0,"res","The Beaches",0],["gp400","10 Kingsdale Avenue","",43.77037,-79.41257,"surface","Green P",52,1.25,10.0,5.0,0,0,0,"res","North York Centre",0],["gp401","246 Brooke Avenue","",43.73316,-79.42029,"surface","Green P",97,1.5,8.0,5.0,0,0,0,"res","Lawrence Park",0],["gp402","10 Empress Avenue","",43.76946,-79.41248,"surface","Green P",68,2.5,16.0,7.0,0,0,0,"res","North York Centre",0],["gp403","10 Harlandale Avenue","",43.76217,-79.41244,"surface","Green P",112,2.5,15.0,10.0,0,0,0,"res","North York Centre",0],["gp404","95 Beecroft Road","",43.76359,-79.41405,"garage","Green P",387,2.0,13.0,6.0,0,0,1.93,"res","North York Centre",0],["gp410","180 Beecroft Road","",43.76757,-79.41614,"surface","Green P",173,2.0,13.0,4.0,0,0,0,"res","North York Centre",0],["gp411","1880 Avenue Road","",43.73218,-79.41958,"surface","Green P",32,1.25,9.0,4.0,0,0,0,"res","Lawrence Park",0],["gp412","11 Finch Avenue West","",43.77932,-79.41657,"surface","Green P",62,2.0,14.0,6.0,0,0,0,"res","Willowdale",0],["gp413","4576 Yonge Street","",43.75602,-79.4104,"surface","Green P",17,2.0,13.0,3.0,0,0,0,"res","North York Centre",0],["gp414","3885 Yonge Street","",43.74179,-79.40595,"surface","Green P",129,1.25,10.0,5.0,0,0,0,"res","Lawrence Park",0],["gp418","68 Sheppard Avenue West","",43.76082,-79.41466,"surface","Green P",34,1.5,14.0,4.0,0,0,2.15,"res","North York Centre",0],["gp419","5667 Yonge Street","",43.78148,-79.4157,"surface","Green P",23,2.0,0,6.0,0,0,2.15,"res","Willowdale",0],["gp424","2170 Bayview avenue","",43.72387,-79.37957,"surface","Green P",69,2.0,0,0,0,0,0,"res","Lawrence Park",0],["gp500","7 Jackson Avenue","",43.64833,-79.50904,"surface","Green P",40,1.0,0,4.0,0,0,0,"res","Islington-Kingsway",0],["gp501","11 Grenview Blvd. N.","",43.64874,-79.50785,"surface","Green P",83,1.0,0,4.0,0,0,0,"res","Islington-Kingsway",0],["gp502","342 Prince Edward Drive N.","",43.64885,-79.50553,"surface","Green P",43,1.0,0,4.0,0,0,0,"res","Islington-Kingsway",0],["gp503","12 Willingdon Blvd.","Partial construction, reduced spaces",43.64839,-79.51063,"surface","Green P",65,1.5,0,5.0,0,0,0,"res","Islington-Kingsway",0],["gp504","9 Willingdon Blvd.","",43.64819,-79.5102,"surface","Green P",116,1.0,0,5.0,0,0,0,"res","Islington-Kingsway",0],["gp505","934 Royal York Road","",43.64677,-79.51132,"surface","Green P",11,1.5,0,4.0,0,0,0,"res","Islington-Kingsway",0],["gp506","140 Fifth Street","",43.60169,-79.50342,"surface","Green P",53,1.0,4.0,2.0,0,0,0,"res","Long Branch",0],["gp507","66 Third Street","",43.60122,-79.5007,"surface","Green P",24,1.0,4.0,2.0,0,0,0,"res","Long Branch",0],["gp508","128 Eighth Street","",43.60091,-79.50677,"surface","Green P",45,1.0,4.0,2.0,0,0,0,"res","Long Branch",0],["gp509","105 Fourth Street","",43.60078,-79.50141,"surface","Green P",22,0.0,0,0,0,0,0,"res","Long Branch",0],["gp510","3239 Lake Shore Boulevard West","",43.59699,-79.52171,"surface","Green P",22,1.0,0,2.0,0,0,0,"res","Long Branch",0],["gp511","120 Sixth Street","",43.60015,-79.50399,"surface","Green P",54,1.0,4.0,3.0,0,0,0,"res","Long Branch",0],["gp512","3220 Bloor Street West","",43.64596,-79.51807,"surface","Green P",69,1.5,0,0,0,0,0,"res","Islington-Kingsway",0],["gp513","575 Royal York Road","",43.627,-79.50272,"surface","Green P",28,1.0,0,0,0,0,0,"res","Humber Bay",0],["gp514","139 Islington Ave.","",43.60132,-79.50531,"surface","Green P",11,1.0,0,3.0,0,0,0,"res","Long Branch",0],["gp516","Woolgar Laneway Rear Of 1124 The Queensway","",43.62335,-79.519,"surface","Green P",11,1.0,0,3.0,0,0,0,"res","Kipling",0],["gp517","15 Primrose Avenue","",43.6143,-79.48988,"surface","Green P",23,1.0,0,0,0,0,0,"res","Humber Bay",0],["gp519","5 Dayton Avenue","",43.62558,-79.50355,"surface","Green P",15,1.0,4.0,3.0,0,0,0,"res","Humber Bay",0],["gp520","20 Royalavon Crescent","",43.64525,-79.53273,"surface","Green P",62,1.0,0,0,0,0,0,"res","Kipling",0],["gp521","7 Monkton Avenue","",43.64434,-79.52189,"surface","Green P",25,2.0,0,5.0,0,0,0,"res","Islington-Kingsway",0],["gp522","2195 Lake shore Blvd West (Parks)","",43.62277,-79.47673,"surface","Green P",228,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp523","2225 Lake shore Blvd West (Parks)","",43.62003,-79.48067,"surface","Green P",80,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp524","2225 Lake shore Blvd West (Parks)","",43.61964,-79.47947,"surface","Green P",144,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp525","2225 Lake shore Blvd West (Parks)","",43.61698,-79.47725,"surface","Green P",28,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp526","2225 Lake shore Blvd West (Parks)","",43.61478,-79.47806,"surface","Green P",22,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp527","2225 Lake shore Blvd West (Parks)","",43.61336,-79.47993,"surface","Green P",10,1.0,0,5.0,0,0,0,"park","Humber Bay",0],["gp528","5 Colonel Samuel Smith Park Drive","",43.59789,-79.52112,"surface","Green P",52,1.0,0,0,0,0,0,"park","Long Branch",0],["gp529","65 Colonel Samuel Smith Park Drive","",43.59376,-79.51647,"surface","Green P",210,1.0,0,0,0,0,0,"park","Long Branch",0],["gp532","14 Barkwin Dr.","",43.73838,-79.56528,"surface","Green P",23,1.0,0,0,0,0,0,"res","Toronto",0],["gp533","2300 Lake shore Boulevard West","",43.61847,-79.48674,"surface","Green P",23,1.0,0,0,0,0,0,"res","Humber Bay",0],["gp534","15 Marine Parade Drive","",43.62679,-79.47675,"surface","Green P",14,1.0,0,0,0,0,0,"park","Humber Bay",1],["gp600","550 Mortimer Avenue","",43.69059,-79.3275,"surface","Green P",20,2.0,5.0,3.0,0,0,0,"res","The Danforth",0],["gp602","1503 Bayview Avenue","",43.70391,-79.37433,"surface","Green P",25,1.25,8.0,4.0,0,0,0,"res","Leaside",0],["gp651","1169 Weston Road","",43.68744,-79.4903,"surface","Green P",47,1.0,4.0,2.0,0,0,0,"res","Mount Dennis",0],["gp652","301 Scott Road","",43.69034,-79.47238,"surface","Green P",14,1.0,5.0,3.0,0,0,0,"res","Mount Dennis",0],["gp653","17 Riverview Gardens","",43.64912,-79.4864,"surface","Green P",113,1.0,7.0,5.0,0,0,0,"res","Bloor West Village",0],["gp654","16 Riverview Gardens","",43.64889,-79.48666,"surface","Green P",54,1.0,7.0,4.0,0,0,0,"res","Bloor West Village",0],["gp655","168 Chiltern Hill Road","",43.70024,-79.42822,"garage","Green P",68,1.0,6.0,4.0,0,0,2.2,"res","Forest Hill",0],["gp656","1A Mould Avenue","",43.66842,-79.48695,"surface","Green P",7,0.0,0,0,0,0,0,"res","The Junction",0],["gp657","271A Scarlett Road","",43.67789,-79.50656,"surface","Green P",11,1.0,0,0,0,0,0,"res","Mount Dennis",0],["gp658","2054 Dufferin Street","",43.68661,-79.44681,"surface","Green P",94,1.0,0,0,0,0,0,"res","Oakwood-Vaughan",0],["gp659","341 Oakwood Avenue","",43.68648,-79.43819,"surface","Green P",22,1.0,0,3.0,0,0,0,"res","Oakwood-Vaughan",0],["gp660","406 Oakwood Avenue","",43.68807,-79.43932,"surface","Green P",19,1.0,4.0,3.0,0,0,0,"res","Oakwood-Vaughan",0],["gp661","433 Rogers Road","",43.68251,-79.46398,"surface","Green P",28,1.0,4.5,2.5,0,0,0,"res","St. Clair West",0],["gp663","1 Shortt Street","",43.69595,-79.4518,"surface","Green P",130,1.0,5.0,3.0,0,0,0,"res","Oakwood-Vaughan",0],["gp667","1531 Eglinton Avenue West","",43.69759,-79.44071,"surface","Green P",23,1.0,5.0,3.0,0,0,0,"res","Oakwood-Vaughan",0],["gp668","2700 Eglinton Avenue West","",43.6902,-79.47792,"surface","Green P",109,2.0,0,0,0,0,0,"res","Mount Dennis",0],["gp669","2700 Eglinton Avenue West","",43.69079,-79.47858,"surface","Green P",38,2.0,0,0,0,0,0,"res","Mount Dennis",0],["gp670","2053 Dufferin Street","",43.6866,-79.44638,"surface","Green P",23,1.0,6.0,3.0,0,0,2.0,"res","Oakwood-Vaughan",0],["gp674","2623 Eglinton Avenue West","",43.68998,-79.47522,"surface","Green P",13,1.0,0,0,0,0,0,"res","Mount Dennis",0],["gp675","4 Rosemount Avenue","",43.70139,-79.51382,"surface","Green P",34,1.0,0,0,0,0,0,"res","Mount Dennis",0],["gp700","101 Grangeway Avenue","",43.77538,-79.25009,"surface","Green P",261,1.0,0,0,0,0,0,"res","Scarborough Centre",0],["gp701","197 Blantyre Avenue","",43.68177,-79.2815,"surface","Green P",83,1.0,0,0,0,0,0,"res","The Beaches",0],["gp702","1 Brimley Road (Bluffer's Park)","",43.70664,-79.23544,"surface","Green P",232,1.5,0,6.0,0,0,0,"park","Scarborough Bluffs",0],["gp703","1 Brimley Road (Bluffer's Park)","",43.70745,-79.23463,"surface","Green P",128,1.5,0,6.0,0,0,0,"park","Scarborough Bluffs",0],["gp705","1 Brimley Road (Bluffer's Park)","",43.7126,-79.23005,"surface","Green P",168,1.5,0,6.0,0,0,0,"park","Scarborough Bluffs",0],["gp706","284 Milner Avenue","",43.78943,-79.23839,"surface","Green P",103,2.0,8.0,3.0,0,0,0,"res","Scarborough Centre",0],["gp707","1530 Markham Road","Minor capital repairs onsite",43.78951,-79.23792,"surface","Green P",24,2.5,0,3.0,0,0,0,"res","Scarborough Centre",0],["gp709","1940 Lawrence Avenue East","",43.74448,-79.29919,"surface","Green P",25,1.0,0,0,0,0,2.06,"res","Toronto",0],["gp710","100 Grangeway Avenue","",43.77458,-79.25136,"surface","Green P",214,1.0,0,0,0,0,0,"res","Scarborough Centre",0],["gp711","158 Borough Drive","",43.77218,-79.25638,"surface","Green P",16,1.0,0,4.0,0,0,0,"res","Scarborough Centre",0],["gp801","Kipling South Lot","400 Munster Avenue",43.63657,-79.53412,"other","TTC commuter lot \u00b7 Green P",1200,0.0,0,2,6.0,1,0,"comm","Kipling",0],["gp802","Islington Main Lot","3330 Bloor Street West",43.64418,-79.52619,"other","TTC commuter lot \u00b7 Green P",534,0.0,0,2,6.0,1,0,"comm","Islington-Kingsway",0],["gp804","Islington Lomond Lot","20 Lomond Drive",43.64677,-79.52286,"other","TTC commuter lot \u00b7 Green P",283,0.0,0,2,7.0,0,0,"comm","Islington-Kingsway",0],["gp805","Keele Lot","400 Indian Road",43.65582,-79.45716,"other","TTC commuter lot \u00b7 Green P",187,0.0,0,2,5.0,0,0,"comm","Roncesvalles",0],["gp810","Wilson South Lot","30 Tippett Road",43.73366,-79.44712,"other","TTC commuter lot \u00b7 Green P",645,0.0,0,2,5.0,1,0,"comm","Downsview",1],["gp811","Wilson Main Lot","50 Wilson Heights Blvd",43.73624,-79.44918,"other","TTC commuter lot \u00b7 Green P",885,0.0,0,2,5.0,1,0,"comm","Downsview",0],["gp813","Finch West Lot","18 Hendon Ave",43.78203,-79.41637,"other","TTC commuter lot \u00b7 Green P",1552,0.0,0,2,5.0,1,0,"comm","Willowdale",0],["gp814","Finch East","814 Willowdale Ave \u00b7 partial closure, reduced spaces",43.78232,-79.41591,"other","TTC commuter lot \u00b7 Green P",900,0.0,0,2,5.0,1,0,"comm","Willowdale",0],["gp815","Leslie Lot","2760 Old Leslie Street",43.77006,-79.36748,"other","TTC commuter lot \u00b7 Green P",102,0.0,0,0,0,0,0,"comm","Toronto",0],["gp816","Don Mills Lot","1800 Sheppard Ave East",43.77582,-79.34671,"other","TTC commuter lot \u00b7 Green P",366,0.0,0,2,7.0,0,0,"comm","Toronto",0],["gp817","Ellesmere Lot","Near 1050 Ellesmere Road \u00b7 closed for construction until November 2019",43.76679,-79.27639,"other","TTC commuter lot \u00b7 Green P",68,0.0,0,2,3.0,1,0,"comm","Scarborough Centre",1],["gp818","Lawrence East Lot","Near 2450 Lawrence Ave East",43.75048,-79.27027,"other","TTC commuter lot \u00b7 Green P",90,0.0,0,2,3.0,1,0,"comm","Scarborough Centre",0],["gp821","Kennedy South Lot","155 Transway Cres",43.73184,-79.26347,"other","TTC commuter lot \u00b7 Green P",673,0.0,0,2,5.0,1,0,"comm","Toronto",0],["gp822","Warden North Lot","705 Warden Ave",43.71552,-79.28131,"other","TTC commuter lot \u00b7 Green P",920,0.0,0,2,4.0,1,0,"comm","Toronto",0],["gp823","Warden South Lot","701 Warden Ave",43.71003,-79.27979,"other","TTC commuter lot \u00b7 Green P",151,0.0,0,2,5.0,1,0,"comm","Toronto",0],["gp824","Victoria Main Lot","777 Victoria Park Avenue",43.69356,-79.28905,"other","TTC commuter lot \u00b7 Green P",173,0.0,0,2,4.0,1,0,"comm","The Beaches",0],["gp826","Kennedy North Service Road","2450 Eglinton Ave East",43.73412,-79.26398,"other","TTC commuter lot \u00b7 Green P",199,0.0,0,2,5.0,1,0,"comm","Toronto",0],["gp827","Downsview Lot","415 William R Allen Rd",43.74701,-79.45901,"other","TTC commuter lot \u00b7 Green P",632,0.0,0,2,5.0,1,0,"comm","Downsview",0],["gp829","Transit Road Lot","25 Transit Rd",43.73384,-79.45244,"other","TTC commuter lot \u00b7 Green P",72,0.0,0,2,5.0,1,0,"comm","Downsview",0],["gp831","22 Fieldway Rd","",43.64247,-79.52754,"other","TTC commuter lot \u00b7 Green P",270,0.0,0,2,5.0,0,0,"comm","Islington-Kingsway",0],["gp833","3950 Keele Street","",43.76552,-79.49176,"surface","Green P",335,1.5,0,2.0,7.0,1,0,"res","Toronto",0],["gp834","2800 Steeles Ave W.","",43.7779,-79.51116,"surface","Green P",1881,0.0,0,0,0,0,0,"res","Toronto",0],["gp835","7332 Jane St","",43.78226,-79.52193,"surface","Green P",53,2.5,0,2.0,7.0,1,0,"res","Toronto",0]];
+const SAMPLE=[
+ ["p1","Eaton Centre garage","",43.6544,-79.3807,"private","Private operator",1600,5,30,12,0,0,2.0,"core","Downtown core",0,8,"6 am–1 am"],
+ ["p2","18 York St","",43.6432,-79.3810,"private","Private operator",520,5.5,45,18,0,0,2.0,"core","Downtown core",0,4,"24 hours"],
+ ["p3","121 King St W","",43.6475,-79.3815,"private","Private operator",1000,6,40,15,0,0,2.0,"core","Downtown core",0,6,"24 hours"],
+ ["p4","26 Adelaide St W","",43.6505,-79.3795,"private","Private operator",175,5,35,14,0,0,1.9,"core","Downtown core",0,0,"6 am–midnight"],
+ ["p5","79 Wellington St W","",43.6460,-79.3810,"private","Private operator",269,5,38,15,0,0,2.0,"core","Downtown core",0,2,"24 hours"],
+ ["p6","Yorkville Village garage","",43.6705,-79.3920,"private","Private operator",300,5,32,14,0,0,2.0,"mid","Yorkville",0,4,"24 hours"],
+ ["p7","Mill St garage","",43.6505,-79.3595,"private","Private operator",300,4,25,12,0,0,2.1,"mid","Distillery-Corktown",0,4,"24 hours"],
+ ["t1","King St W (Spadina–Bathurst)","3 hr max",43.6450,-79.3985,"street","Green P on-street",24,2,0,0,0,0,0,"mid","King West",0,0,"8 am–9 pm",3],
+ ["t2","Queen St W (Spadina–Bathurst)","3 hr max",43.6480,-79.4000,"street","Green P on-street",30,2,0,0,0,0,0,"mid","Queen West",0,0,"8 am–9 pm",3],
+ ["t3","College St (Bathurst–Clinton)","2 hr max",43.6560,-79.4110,"street","Green P on-street",28,1.75,0,0,0,0,0,"mid","Little Italy",0,0,"8 am–9 pm",2],
+ ["t4","Danforth Ave (Broadview–Pape)","3 hr max",43.6770,-79.3520,"street","Green P on-street",40,1.5,0,0,0,0,0,"res","The Danforth",0,0,"8 am–9 pm",3],
+ ["t5","Bloor St W (Christie–Bathurst)","3 hr max",43.6645,-79.4170,"street","Green P on-street",34,1.75,0,0,0,0,0,"mid","The Annex",0,0,"8 am–9 pm",3],
+ ["t6","Front St E (Jarvis–Church)","2 hr max",43.6490,-79.3720,"street","Green P on-street",18,2.5,0,0,0,0,0,"core","St. Lawrence",0,0,"8 am–9 pm",2],
+ ["t7","Spadina Ave (Queen–College)","3 hr max",43.6530,-79.3975,"street","Green P on-street",50,2,0,0,0,0,0,"core","Kensington-Chinatown",0,0,"8 am–9 pm",3],
+ ["t8","Yonge St (Davisville–Eglinton)","3 hr max",43.7020,-79.3970,"street","Green P on-street",26,1.5,0,0,0,0,0,"mid","Yonge-Eglinton",0,0,"8 am–9 pm",3],
+ ["t9","Queen St E (Beaches)","3 hr max",43.6680,-79.3000,"street","Green P on-street",36,1.25,0,0,0,0,0,"res","The Beaches",0,0,"8 am–9 pm",3],
+ ["t10","Roncesvalles Ave","3 hr max",43.6455,-79.4485,"street","Green P on-street",30,1.25,0,0,0,0,0,"res","Roncesvalles",0,0,"8 am–9 pm",3],
+ ["o4","Sunnybrook visitor parking","Hospital parking",43.7224,-79.3760,"other","Hospital",900,3.5,24,0,0,0,2.0,"mid","Lawrence Park",0,4,"24 hours"]
+];
+const rowToLot=(r,sample)=>({id:r[0],name:r[1],note:r[2],lat:r[3],lng:r[4],kind:r[5],op:r[6],cap:r[7],half:r[8],day:r[9],eve:r[10],flat:r[11],wf:r[12],h:r[13],prof:r[14],area:r[15],uc:r[16],ev:r[17]||0,hrs:r[18]||(r[5]==="other"&&!sample?"5 am–2 am, no parking 2–5 am":""),stay:r[19]||0,sample:!!sample});
+const ALL_LOTS=()=>[...GREENP.map(r=>rowToLot(r,false)),...SAMPLE.map(r=>rowToLot(r,true))];
+const DATA_VERSION="greenp-2019+samples-1";
+
+const LANDMARKS=[["CN Tower",43.6426,-79.3871],["Scotiabank Arena",43.6435,-79.3791],["Rogers Centre",43.6414,-79.3894],["Union Station",43.6453,-79.3806],["Eaton Centre",43.6544,-79.3807],["Nathan Phillips Square",43.6525,-79.3834],["St. Lawrence Market",43.6487,-79.3716],["Rotman School of Management",43.6650,-79.3987],["Royal Ontario Museum",43.6677,-79.3948],["Art Gallery of Ontario",43.6536,-79.3925],["Kensington Market",43.6547,-79.4005],["Yorkville",43.6710,-79.3930],["Distillery District",43.6503,-79.3596],["Liberty Village",43.6383,-79.4200],["Exhibition Place / BMO Field",43.6332,-79.4186],["Yonge & Eglinton",43.7066,-79.3985]];
+const KIND={garage:"Garage",surface:"Surface lot",street:"Street parking",private:"Private garage",other:"Other parking"};
+
+/* ---------- helpers ---------- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>"$"+n.toFixed(2);
+const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
+document.querySelectorAll(".modk").forEach(k=>k.textContent=k.textContent.replace("⌘",isMac?"⌘":"Ctrl "));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){localStorage.setItem(k,JSON.stringify(v))}};
+const uid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+const vt=fn=>{if(document.startViewTransition&&!matchMedia("(prefers-reduced-motion:reduce)").matches)document.startViewTransition(fn);else fn()};
+function hav(a,b,c,d){const R=6371000,r=Math.PI/180,x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+const walkMin=m=>Math.max(1,Math.round(m*1.25/80));
+const hash=s=>{let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return(h>>>0)/4294967295};
+
+/* ---------- estimated availability ---------- */
+const bump=(h,c,w)=>Math.exp(-((h-c)**2)/(2*w*w));
+const PROF={
+ core:(h,we)=>we?.15+.55*bump(h,15,3.5)+.2*bump(h,20,1.5):.2+.7*bump(h,12.5,3.6)+.2*bump(h,19.5,1.5),
+ mid:(h,we)=>we?.2+.6*bump(h,15,3.5)+.3*bump(h,20,2):.2+.45*bump(h,13,3.5)+.35*bump(h,19.5,2),
+ res:(h,we)=>we?.2+.4*bump(h,14,4)+.2*bump(h,19,2):.15+.3*bump(h,12,4)+.3*bump(h,19,2),
+ event:(h,we,dow)=>we?.15+.5*bump(h,15,3)+.55*bump(h,19.5,1.8):.1+.2*bump(h,13,3)+(dow===5?.6:.35)*bump(h,19.5,1.6),
+ park:(h,we)=>we?.1+.65*bump(h,14,3):.08+.3*bump(h,15,3),
+ comm:(h,we)=>we?.15+.2*bump(h,14,4):.1+.8*bump(h,13,4.5)
+};
+function occAt(l,d){const h=d.getHours()+d.getMinutes()/60,dow=d.getDay(),we=dow===0||dow===6;
+ let o=PROF[l.prof](h,we,dow)+(l.kind==="street"?.08:0);
+ o+=(hash(l.id+Math.floor(d.getTime()/6e5))-.5)*.12;return Math.min(.98,Math.max(.03,o))}
+function est(l,d=new Date()){const o=occAt(l,d),o2=occAt(l,new Date(d.getTime()+18e5)),free=Math.round(l.cap*(1-o)),fr=free/l.cap;
+ return{free,fr,lvl:fr>.3?"plenty":fr>.1?"some":"few",trend:o2-o>.04?"Filling up":o-o2>.04?"Emptying":"Steady"}}
+
+/* ---------- cost ---------- */
+const isWeekend=d=>d.getDay()===0||d.getDay()===6;
+function cost(l,d){const now=new Date(),hr=now.getHours(),night=hr>=18||hr<7;
+ if(l.flat){if(isWeekend(now)&&l.wf)return 0;return hr>=15&&l.eve?l.eve:l.flat}   // commuter-style flat rates
+ if(!l.half)return null;                                                      // rate not listed
+ let c=Math.ceil(d*2)*l.half;if(l.day&&!night)c=Math.min(c,l.day);if(l.eve&&night)c=Math.min(c,l.eve);return c}
+const perHr=l=>l.flat?0:l.half*2;
+const rateText=l=>l.flat?money(l.flat)+" flat":l.half?money(perHr(l))+"/hr":"Not listed";
+const costText=c=>c==null?"—":c===0?"Free":money(c);
+
+/* ---------- state ---------- */
+const DEF={kinds:["garage","surface","street","private","other"],ev:false,fav:false,q:"",dur:2,dest:"",sort:"best",clr:0,spt:0,prc:0};
+let S=Object.assign({},DEF,store.get("tpm-prefs",{}));
+let LOTS=[],me=null,favs=new Set(store.get("tpm-favs",[])),selected=null,updatedAt=null;
+const save=()=>{try{store.set("tpm-prefs",S)}catch(e){}};
+
+/* ---------- map ---------- */
+const map=L.map("map",{zoomControl:false,attributionControl:true}).setView([43.665,-79.39],13);
+L.control.zoom({position:"bottomright"}).addTo(map);
+let tileErrors=0,tilesOK=false,sketch=null;
+const tiles=L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+tiles.on("tileload",()=>{tilesOK=true});
+tiles.on("tileerror",()=>{if(!tilesOK&&++tileErrors>=2)useSketch()});
+setTimeout(()=>{if(!tilesOK)useSketch()},4000);
+function useSketch(){if(sketch)return;map.removeLayer(tiles);
+ const lake=[[43.6300,-79.56],[43.6300,-79.474],[43.6285,-79.415],[43.6385,-79.395],[43.6410,-79.376],[43.6400,-79.353],[43.6540,-79.332],[43.6600,-79.315],[43.6680,-79.290],[43.6800,-79.260],[43.700,-79.22],[43.55,-79.22],[43.55,-79.56]];
+ const st={Yonge:[[43.642,-79.3765],[43.671,-79.3858],[43.706,-79.399],[43.7615,-79.411],[43.79,-79.4165]],Bloor:[[43.6495,-79.495],[43.6645,-79.417],[43.671,-79.3858],[43.673,-79.365],[43.677,-79.352],[43.687,-79.300]],Queen:[[43.639,-79.450],[43.648,-79.400],[43.6525,-79.379],[43.662,-79.340],[43.670,-79.295]],King:[[43.639,-79.425],[43.649,-79.379],[43.653,-79.360]],College:[[43.653,-79.430],[43.6575,-79.400],[43.661,-79.383],[43.664,-79.370]],Spadina:[[43.640,-79.395],[43.665,-79.404]],Bathurst:[[43.636,-79.400],[43.666,-79.414],[43.708,-79.429]],Eglinton:[[43.698,-79.460],[43.7065,-79.3985],[43.720,-79.330],[43.733,-79.260]],Gardiner:[[43.632,-79.470],[43.640,-79.390],[43.648,-79.360]],DVP:[[43.650,-79.355],[43.690,-79.360],[43.720,-79.335],[43.760,-79.330]],Sheppard:[[43.755,-79.460],[43.7615,-79.411],[43.775,-79.330]],"Hwy 401":[[43.72,-79.52],[43.745,-79.41],[43.76,-79.33],[43.78,-79.26]]};
+ sketch=L.layerGroup([L.polygon(lake,{stroke:false,fillColor:"#9fd3e6",fillOpacity:.55,interactive:false})]);
+ for(const[n,p]of Object.entries(st)){sketch.addLayer(L.polyline(p,{color:"#a9b8b0",weight:n.length>7||n==="DVP"||n==="Gardiner"?5:3,opacity:.8,interactive:false}));const m=p[Math.floor(p.length/2)];sketch.addLayer(L.marker(m,{interactive:false,icon:L.divIcon({className:"",html:`<span class="stlbl">${esc(n)}</span>`})}))}
+ sketch.addLayer(L.marker([43.615,-79.40],{interactive:false,icon:L.divIcon({className:"",html:'<span class="stlbl">Lake Ontario</span>'})}));
+ sketch.addTo(map);$("#mapnote").classList.add("on")}
+const markers=new Map();let destMk=null,meMk=null,picking=false;
+function pinIcon(l,e){return L.divIcon({className:"",iconSize:[0,0],html:`<span class="pin ${e.lvl} ${l.kind==="street"?"street":""} ${selected===l.id?"sel":""}" aria-hidden="true">${e.free}</span>`})}
+let panT;map.on("moveend",()=>{if(S.sort!=="best"||!LOTS.length)return;clearTimeout(panT);panT=setTimeout(()=>render(),250)});
+map.on("click",ev=>{if(!picking)return;setDest("pin:"+ev.latlng.lat.toFixed(5)+","+ev.latlng.lng.toFixed(5));stopPick()});
+function startPick(){picking=true;$("#pickbar").classList.add("on");map.getContainer().style.cursor="crosshair"}
+function stopPick(){picking=false;$("#pickbar").classList.remove("on");map.getContainer().style.cursor=""}
+
+/* ---------- destination ---------- */
+function destLL(){if(!S.dest)return null;if(S.dest.startsWith("pin:")){const[a,b]=S.dest.slice(4).split(",").map(Number);return{name:"Dropped pin",lat:a,lng:b}}const m=LANDMARKS.find(x=>x[0]===S.dest);return m?{name:m[0],lat:m[1],lng:m[2]}:null}
+function fillDest(){const o=['<option value="">Anywhere</option>',...LANDMARKS.map(m=>`<option${S.dest===m[0]?" selected":""}>${esc(m[0])}</option>`)];if(S.dest.startsWith("pin:"))o.push(`<option value="${esc(S.dest)}" selected>Dropped pin</option>`);$("#dest").innerHTML=o.join("")}
+function setDest(v){S.dest=v;if(v&&S.sort==="best")S.sort="walk";fillDest();$("#sort").value=S.sort;save();
+ const d=destLL();if(destMk){map.removeLayer(destMk);destMk=null}
+ if(d){destMk=L.marker([d.lat,d.lng],{icon:L.divIcon({className:"",html:`<span class="flag">${esc(d.name)}</span>`}),zIndexOffset:2000}).addTo(map);map.flyTo([d.lat,d.lng],Math.max(map.getZoom(),15),{duration:.6})}
+ render(true)}
+
+/* ---------- filter + sort ---------- */
+function view(){const d=destLL(),q=S.q.trim().toLowerCase(),now=new Date();
+ return LOTS.map(l=>{const e=est(l,now),c=cost(l,S.dur),w=d?walkMin(hav(l.lat,l.lng,d.lat,d.lng)):null,m=me?hav(l.lat,l.lng,me.lat,me.lng):null;return{l,e,c,w,m}})
+ .filter(({l,e,w})=>S.kinds.includes(l.kind)&&(!S.ev||l.ev>0)&&(!S.fav||favs.has(l.id))&&(!q||(l.name+" "+l.note+" "+l.area+" "+l.op+" "+KIND[l.kind]).toLowerCase().includes(q))&&(!S.clr||!l.h||l.h>=S.clr)&&(!S.spt||e.free>=S.spt)&&(!S.prc||perHr(l)<=S.prc)&&(w==null||w<=30||S.sort!=="walk"))
+ .sort((a,b)=>{switch(S.sort){case"cost":return(a.c??1e9)-(b.c??1e9);case"spots":return b.e.free-a.e.free;case"walk":return(a.w??1e9)-(b.w??1e9);case"me":return(a.m??1e12)-(b.m??1e12);default:{const mc=map.getCenter(),s=x=>x.e.fr*1.5-(x.c??15)/20-(x.w??0)/8-(x.l.uc?1:0)-(x.w==null?hav(x.l.lat,x.l.lng,mc.lat,mc.lng)/1000*.8:0);return s(b)-s(a)}}})}
+
+/* ---------- list ---------- */
+const ICON={garage:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 28V12l12-8 12 8v16"/><path d="M9 28v-9h14v9M9 23h14"/></svg>',surface:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="4" y="6" width="24" height="20" rx="3"/><path d="M11 6v8M16 6v8M21 6v8M11 26v-6M16 26v-6M21 26v-6"/></svg>',street:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10 28V14"/><rect x="6" y="4" width="8" height="10" rx="3"/><path d="M20 4v24M26 4v6M26 14v6M26 24v4"/></svg>',private:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="4" width="20" height="24" rx="2"/><path d="M11 10h3M18 10h3M11 15h3M18 15h3M13 28v-6h6v6"/></svg>',other:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="5" width="22" height="22" rx="6"/><path d="M13 23V9h4.5a4 4 0 0 1 0 8H13"/></svg>'};
+const STAR='<svg viewBox="0 0 24 24" fill="currentColor"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>';
+const STAR_O='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>';
+let lastRows=[];
+function durText(d){return d<1?"30 min":(d%1?d.toFixed(1):d)+" hr"}
+function card({l,e,c,w,m}){const f=favs.has(l.id),over=l.stay&&S.dur>l.stay;
+ return`<li style="--vt:lot-${esc(l.id)}"><button class="card${selected===l.id?" on":""}" data-id="${esc(l.id)}"><span class="thumb" aria-hidden="true">${ICON[l.kind]}</span><span><span class="name">${esc(l.name)}</span><span class="sub">${esc(KIND[l.kind])} · ${esc(l.area)}${l.sample?' · <span class="smp">Sample</span>':""}</span><span class="nums"><span class="sp ${e.lvl}">~${e.free} <small>of ${l.cap} free</small></span><span><b>${costText(c)}</b> <small>${over?l.stay+" hr limit":c==null?"rate not listed":"for "+durText(S.dur)}</small></span>${w!=null?`<span>${w} min walk</span>`:m!=null?`<span>${(m/1000).toFixed(1)} km away</span>`:""}${l.ev?`<span title="EV chargers">⚡ ${l.ev}</span>`:""}</span></span></button><button class="fav" data-fav="${esc(l.id)}" aria-pressed="${f}" aria-label="${f?"Remove from":"Add to"} favourites: ${esc(l.name)}">${f?STAR:STAR_O}</button></li>`}
+function render(anim){const rows=view();lastRows=rows;const draw=()=>{
+ $("#list").innerHTML=rows.length?rows.map(card).join(""):`<li class="empty">No parking matches these filters.<br><button class="btn" id="clearAll" style="margin-top:10px">Clear filters</button></li>`;
+ $("#count").innerHTML=`<b>${rows.length}</b> of ${LOTS.length} places`;
+ const shown=new Set(rows.map(r=>r.l.id));
+ for(const r of LOTS.map(l=>({l,e:est(l)}))){let mk=markers.get(r.l.id);if(!mk){mk=L.marker([r.l.lat,r.l.lng],{icon:pinIcon(r.l,r.e),keyboard:false,title:r.l.name}).on("click",()=>{if(!picking)openLot(r.l.id)});markers.set(r.l.id,mk)}
+  mk.setIcon(pinIcon(r.l,r.e));if(shown.has(r.l.id)){if(!map.hasLayer(mk))mk.addTo(map)}else if(map.hasLayer(mk))map.removeLayer(mk)}};
+ anim?vt(draw):draw();syncControls()}
+
+/* ---------- controls ---------- */
+function syncControls(){document.querySelectorAll("#kinds .chip").forEach(b=>b.setAttribute("aria-pressed",S.kinds.includes(b.dataset.kind)));
+ $("#evT").setAttribute("aria-pressed",S.ev);$("#favT").setAttribute("aria-pressed",S.fav);
+ $("#dur").value=S.dur;$("#durO").textContent=durText(+S.dur);$("#sort").value=S.sort;if($("#q").value!==S.q)$("#q").value=S.q;
+ const n=(S.clr?1:0)+(S.spt?1:0)+(S.prc?1:0);$("#moreB").textContent=n?`More filters · ${n} ▾`:"More filters ▾"}
+$("#kinds").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!b)return;const k=b.dataset.kind;S.kinds=S.kinds.includes(k)?S.kinds.filter(x=>x!==k):[...S.kinds,k];save();render(true)});
+$("#evT").onclick=()=>{S.ev=!S.ev;save();render(true)};
+$("#favT").onclick=()=>{S.fav=!S.fav;save();render(true)};
+$("#dur").oninput=e=>{S.dur=+e.target.value;save();render()};
+$("#dest").onchange=e=>setDest(e.target.value);
+$("#sort").onchange=e=>{S.sort=e.target.value;if(S.sort==="me"&&!me)locate();if(S.sort==="walk"&&!S.dest)toast("Pick a destination to sort by walking time.");save();render(true)};
+let qT;$("#q").oninput=e=>{S.q=e.target.value;clearTimeout(qT);qT=setTimeout(()=>{save();render()},120)};
+$("#list").addEventListener("click",e=>{const f=e.target.closest("[data-fav]");if(f)return toggleFav(f.dataset.fav);const c=e.target.closest(".card");if(c)openLot(c.dataset.id);if(e.target.id==="clearAll")clearFilters()});
+// pre-render the detail sheet on hover/focus so opening is instant
+const pre=new Map();
+$("#list").addEventListener("pointerover",e=>{const c=e.target.closest(".card");if(c&&!pre.has(c.dataset.id))pre.set(c.dataset.id,detailHTML(c.dataset.id))});
+$("#list").addEventListener("focusin",e=>{const c=e.target.closest(".card");if(c&&!pre.has(c.dataset.id))pre.set(c.dataset.id,detailHTML(c.dataset.id))});
+function clearFilters(){const prev={...S};Object.assign(S,{kinds:[...DEF.kinds],ev:false,fav:false,q:"",clr:0,spt:0,prc:0});save();render(true);toast("Filters cleared",()=>{S=prev;save();render(true)})}
+
+/* ---------- favourites: optimistic, idempotent, synced across tabs ---------- */
+const bc="BroadcastChannel"in window?new BroadcastChannel("tpm-favs"):null,seenOps=new Set();
+function applyFavOp(op){if(seenOps.has(op.key))return false;seenOps.add(op.key);op.on?favs.add(op.id):favs.delete(op.id);return true}
+async function persistFavs(){await new Promise(r=>setTimeout(r,60));store.set("tpm-favs",[...favs])}
+async function toggleFav(id,silent){const op={key:uid(),id,on:!favs.has(id)};applyFavOp(op);pre.delete(id);render();if(selected===id)refreshSheet();
+ try{await persistFavs();bc?.postMessage(op)}catch(err){applyFavOp({key:uid(),id,on:!op.on});render();toast("Couldn't save favourites in this browser.");return}
+ if(!silent){const l=LOTS.find(x=>x.id===id);toast(op.on?`Saved ${l.name}`:`Removed ${l.name}`,()=>toggleFav(id,true))}}
+if(bc)bc.onmessage=e=>{if(applyFavOp(e.data))render()};
+
+/* ---------- toasts: undo + swipe to dismiss ---------- */
+let undoStack=[];
+function toast(msg,undo){const t=document.createElement("div");t.className="toast";t.innerHTML=`<span>${esc(msg)}</span>${undo?`<button>Undo <kbd class="modk" style="background:#0003;border:0;color:inherit">${isMac?"⌘":"Ctrl "}Z</kbd></button>`:""}`;
+ const kill=dx=>{t.style.transform=`translateX(${dx||0}px)`;t.style.opacity=0;setTimeout(()=>t.remove(),300);undoStack=undoStack.filter(u=>u.t!==t)};
+ if(undo){const u={t,run:()=>{undo();kill()}};undoStack.push(u);t.querySelector("button").onclick=u.run}
+ let x0=null;t.addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;x0=e.clientX;t.setPointerCapture(e.pointerId);t.style.transition="none"});
+ t.addEventListener("pointermove",e=>{if(x0==null)return;const dx=e.clientX-x0;t.style.transform=`translateX(${dx}px)`;t.style.opacity=1-Math.min(1,Math.abs(dx)/200)});
+ t.addEventListener("pointerup",e=>{if(x0==null)return;const dx=e.clientX-x0;x0=null;t.style.transition="";if(Math.abs(dx)>80)kill(dx>0?400:-400);else{t.style.transform="";t.style.opacity=1}});
+ $("#toasts").append(t);while($("#toasts").children.length>3)$("#toasts").firstChild.remove();setTimeout(()=>t.isConnected&&kill(),6000)}
+
+/* ---------- detail sheet ---------- */
+const sheet=$("#sheet"),scrim=$("#scrim");
+function heroSVG(l){const c=l.kind==="street"?"#3a4a42":"#2b3a33";return`<svg viewBox="0 0 400 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="400" height="120" fill="${l.kind==="private"?"#ffd6e0":"#dff3ea"}"/>${l.kind==="garage"||l.kind==="private"?`<rect x="40" y="30" width="320" height="90" fill="${c}"/><path d="M120 120V70a80 40 0 0 1 160 0v50z" fill="#0b0f0d"/><rect x="170" y="40" width="60" height="22" rx="4" fill="#00a86b"/><text x="200" y="57" font-family="sans-serif" font-weight="800" font-size="16" fill="#fff" text-anchor="middle">P</text>`:l.kind==="street"?`<rect y="70" width="400" height="50" fill="${c}"/><path d="M0 95h400" stroke="#fff" stroke-dasharray="24 16" stroke-width="3"/><rect x="60" y="30" width="10" height="40" fill="#0b0f0d"/><rect x="52" y="18" width="26" height="20" rx="5" fill="#00a86b"/>`:`<rect y="40" width="400" height="80" fill="${c}"/>${[0,1,2,3,4,5,6].map(i=>`<path d="M${40+i*50} 40v40" stroke="#fff" stroke-width="3"/>`).join("")}<rect x="300" y="10" width="40" height="40" rx="8" fill="#00a86b"/><text x="320" y="38" font-family="sans-serif" font-weight="800" font-size="22" fill="#fff" text-anchor="middle">P</text>`}</svg>`}
+function detailHTML(id){const l=LOTS.find(x=>x.id===id);if(!l)return"";const e=est(l),d=destLL(),now=new Date(),f=favs.has(id);
+ const bars=Array.from({length:24},(_,h)=>{const t=new Date(now);t.setHours(h,0,0,0);return`<i class="${h===now.getHours()?"now":""}" style="height:${Math.round(occAt(l,t)*100)}%" title="${h}:00 · ~${Math.round(occAt(l,t)*100)}% full"></i>`}).join("");
+ const w=d?walkMin(hav(l.lat,l.lng,d.lat,d.lng)):null,over=l.stay&&S.dur>l.stay;
+ const night=new Date().getHours()>=18||new Date().getHours()<7,c=cost(l,S.dur);
+ const facts=l.flat?[["Weekday flat",money(l.flat)+" before 3 pm"],["Weekday after 3 pm",l.eve?money(l.eve):"—"],["Weekends",l.wf?"Free":"Check signs"],["Today",costText(c)],["Spaces",l.cap.toLocaleString()],["Hours",l.hrs||"—"]]
+ :[["Rate",rateText(l)],["Day max (7 am–6 pm)",l.day?money(l.day):l.half?"No max":"—"],["Night max (6 pm–7 am)",l.eve?money(l.eve):"—"],["Your "+durText(S.dur),over?`${l.stay} hr limit`:costText(c)],["Spaces",l.cap.toLocaleString()],["Clearance",l.h?l.h.toFixed(2).replace(/0$/,"")+" m":l.kind==="garage"?"Not listed":"No roof"],...(l.hrs?[["Hours",l.hrs]]:[]),...(l.sample||l.ev?[["EV chargers",l.ev||"None"]]:[])];
+ if(w!=null)facts.unshift([`Walk to ${d.name}`,`${w} min`]);
+ return`<div class="hero sq"><div class="ph" style="background:linear-gradient(135deg,${l.kind==="private"?"#ffd6e0,#f7a9bf":"#bfe9d6,#00a86b"})"></div>${heroSVG(l)}</div>
+ <div class="dh"><div><h2 id="dTitle">${esc(l.name)}</h2><span class="tag">${esc(KIND[l.kind])} · ${esc(l.op)} · ${esc(l.area)}${l.note?" · "+esc(l.note):""}</span>${l.uc?'<span class="tag" style="display:block;color:var(--pink-ink)">Listed as under construction in the city data</span>':""}</div><button class="x" data-close aria-label="Close">✕</button></div>
+ <div class="big"><b class="sp ${e.lvl}">~${e.free}</b><span>of ${l.cap.toLocaleString()} spots free</span></div>
+ <div class="trend">${e.trend} · estimate for ${now.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}</div>
+ <div class="bars" aria-label="Estimated fullness by hour today">${bars}</div><div class="ax"><span>12 am</span><span>6 am</span><span>noon</span><span>6 pm</span><span>11 pm</span></div>
+ <div class="facts">${facts.map(([k,v])=>`<div class="fact"><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}</div>
+ <div class="acts"><a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}" target="_blank" rel="noopener">Directions</a><button class="btn" data-favd="${esc(id)}" aria-pressed="${f}">${f?STAR:STAR_O} ${f?"Saved":"Save"}</button><button class="btn" data-copy="${esc(l.name+", Toronto")}">Copy address</button></div>
+ <p class="fine">${l.sample?"Sample entry: location, size and rates are illustrative. ":"Source: City of Toronto Open Data, Green P Parking (2019). Rates may have changed. "}Spots left is an estimate from typical demand for this kind of area at this time, not a live count.</p>`}
+let open=false;
+function openLot(id,fromHash){if(!LOTS.find(x=>x.id===id))return;const was=selected;selected=id;
+ $("#sheetBody").innerHTML=pre.get(id)||detailHTML(id);pre.delete(id);
+ const hero=sheet.querySelector(".hero");requestAnimationFrame(()=>requestAnimationFrame(()=>hero&&hero.classList.add("ld")));
+ sheet.setAttribute("aria-hidden","false");sheet.classList.remove("dragging");sheet.style.transform="translateY(0)";scrim.classList.add("on");scrim.style.opacity=matchMedia("(min-width:900px)").matches?0:.3;
+ if(!fromHash&&location.hash!=="#lot-"+id){location.hash="lot-"+id}
+ open=true;for(const k of[was,id]){const l=LOTS.find(x=>x.id===k);if(l&&markers.get(k))markers.get(k).setIcon(pinIcon(l,est(l)))}
+ const l=LOTS.find(x=>x.id===id);map.panTo([l.lat,l.lng],{animate:true});
+ document.querySelectorAll(".card.on").forEach(c=>c.classList.remove("on"));document.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.classList.add("on");
+ setTimeout(()=>sheet.querySelector("[data-close]")?.focus({preventScroll:true}),50)}
+function refreshSheet(){if(open&&selected){const s=sheet.scrollTop;$("#sheetBody").innerHTML=detailHTML(selected);sheet.querySelector(".hero")?.classList.add("ld");sheet.scrollTop=s}}
+function closeSheet(viaHash){if(!open)return;open=false;sheet.classList.remove("dragging");sheet.style.transform="";scrim.style.opacity=0;scrim.classList.remove("on");sheet.setAttribute("aria-hidden","true");$("#app").style.transform="";
+ const was=selected;selected=null;const l=LOTS.find(x=>x.id===was);if(l)markers.get(was)?.setIcon(pinIcon(l,est(l)));
+ document.querySelector(`.card[data-id="${CSS.escape(was||"")}"]`)?.focus({preventScroll:true});
+ if(!viaHash&&location.hash.startsWith("#lot-"))history.back()}
+window.addEventListener("hashchange",()=>{const m=location.hash.match(/^#lot-([\w-]+)$/);if(m)openLot(m[1],true);else closeSheet(true)});
+scrim.onclick=()=>closeSheet();
+sheet.addEventListener("click",e=>{if(e.target.closest("[data-close]"))closeSheet();const f=e.target.closest("[data-favd]");if(f)toggleFav(f.dataset.favd);const c=e.target.closest("[data-copy]");if(c)navigator.clipboard?.writeText(c.dataset.copy).then(()=>toast("Address copied"),()=>toast(c.dataset.copy))});
+
+/* swipe down to dismiss, interruptible: grabbing mid-animation continues from where the sheet is */
+let drag=null;
+function curY(){const m=new DOMMatrixReadOnly(getComputedStyle(sheet).transform);return m.m42}
+function dStart(e){if(!open)return;if(e.target.closest("button,a"))return;if(e.currentTarget===sheet&&sheet.scrollTop>0)return;
+ drag={y0:e.clientY,base:curY(),t:performance.now(),y:e.clientY,v:0,id:e.pointerId,moved:false};sheet.classList.add("dragging");sheet.style.transform=`translateY(${drag.base}px)`}
+function dMove(e){if(!drag||e.pointerId!==drag.id)return;const dy=Math.max(-20,drag.base+e.clientY-drag.y0);if(!drag.moved&&Math.abs(e.clientY-drag.y0)>6){drag.moved=true;try{sheet.setPointerCapture(e.pointerId)}catch(_){}}
+ const now=performance.now();drag.v=(e.clientY-drag.y)/Math.max(1,now-drag.t);drag.t=now;drag.y=e.clientY;
+ sheet.style.transform=`translateY(${dy}px)`;const p=Math.min(1,Math.max(0,dy)/sheet.offsetHeight);scrim.style.opacity=(matchMedia("(min-width:900px)").matches?0:.3)*(1-p);
+ $("#app").style.transform=`scale(${.985+.015*p})`}  /* predictive-back style preview of what is behind */
+function dEnd(e){if(!drag)return;const dy=curY(),fast=drag.v>.6;drag=null;sheet.classList.remove("dragging");$("#app").style.transform="";
+ if(dy>sheet.offsetHeight*.3||(fast&&dy>20))closeSheet();else{sheet.style.transform="translateY(0)";scrim.style.opacity=matchMedia("(min-width:900px)").matches?0:.3}}
+$("#grab").addEventListener("pointerdown",dStart);sheet.addEventListener("pointerdown",dStart);
+addEventListener("pointermove",dMove);addEventListener("pointerup",dEnd);addEventListener("pointercancel",dEnd);
+
+/* ---------- More filters menu with submenus + safe triangle ---------- */
+const SUBS={clr:{k:"clr",items:[[0,"Any height"],[1.9,"At least 1.9 m"],[2.0,"At least 2.0 m"],[2.1,"At least 2.1 m"]]},spt:{k:"spt",items:[[0,"Any"],[10,"10+ free"],[50,"50+ free"],[100,"100+ free"]]},prc:{k:"prc",items:[[0,"Any price"],[3,"Up to $3/hr"],[5,"Up to $5/hr"],[8,"Up to $8/hr"]]}};
+const moreM=$("#moreM");let activeSub=null,lastPt=null,subTimer=null;
+function openMore(){const r=$("#moreB").getBoundingClientRect();moreM.style.left=Math.min(r.left,innerWidth-220)+"px";moreM.style.top=r.bottom+6+"px";moreM.classList.add("on");$("#moreB").setAttribute("aria-expanded","true");moreM.querySelector(".mi").focus()}
+function closeMore(){moreM.classList.remove("on");document.querySelectorAll('[id^="sub-"]').forEach(s=>s.classList.remove("on"));activeSub=null;$("#moreB").setAttribute("aria-expanded","false")}
+function showSub(name,item){if(activeSub===name)return;document.querySelectorAll('[id^="sub-"]').forEach(s=>s.classList.remove("on"));moreM.querySelectorAll(".mi").forEach(m=>m.classList.toggle("hl",m===item));
+ const s=$("#sub-"+name),cfg=SUBS[name];s.innerHTML=cfg.items.map(([v,t])=>`<button class="mi" role="menuitemradio" data-k="${cfg.k}" data-v="${v}" aria-checked="${S[cfg.k]==v}">${esc(t)}</button>`).join("");
+ const r=item.getBoundingClientRect();let x=r.right+4;if(x+210>innerWidth)x=Math.max(8,r.left-214);s.style.left=x+"px";s.style.top=r.top-6+"px";s.classList.add("on");activeSub=name}
+// safe triangle: while the pointer moves from an item toward its open submenu, don't switch submenus
+function inTri(p,a,b,c){const s=(p1,p2,p3)=>(p1.x-p3.x)*(p2.y-p3.y)-(p2.x-p3.x)*(p1.y-p3.y);const d1=s(p,a,b),d2=s(p,b,c),d3=s(p,c,a);return!((d1<0||d2<0||d3<0)&&(d1>0||d2>0||d3>0))}
+moreM.addEventListener("pointermove",e=>{const item=e.target.closest(".mi");const p={x:e.clientX,y:e.clientY};
+ if(item&&activeSub&&item.dataset.sub!==activeSub&&lastPt){const sr=$("#sub-"+activeSub).getBoundingClientRect(),edge=sr.left>p.x?sr.left:sr.right;
+  if(inTri(p,lastPt,{x:edge,y:sr.top},{x:edge,y:sr.bottom})){clearTimeout(subTimer);subTimer=setTimeout(()=>showSub(item.dataset.sub,item),280);lastPt=p;return}}
+ clearTimeout(subTimer);if(item)showSub(item.dataset.sub,item);lastPt=p});
+moreM.addEventListener("click",e=>{const i=e.target.closest(".mi");if(i)showSub(i.dataset.sub,i)});
+moreM.addEventListener("keydown",e=>{const items=[...moreM.querySelectorAll(".mi")],i=items.indexOf(document.activeElement);if(e.key==="ArrowDown"){e.preventDefault();items[(i+1)%items.length].focus()}if(e.key==="ArrowUp"){e.preventDefault();items[(i+items.length-1)%items.length].focus()}if(e.key==="ArrowRight"||e.key==="Enter"){e.preventDefault();const it=items[i];showSub(it.dataset.sub,it);$("#sub-"+it.dataset.sub).querySelector(".mi").focus()}});
+document.querySelectorAll('[id^="sub-"]').forEach(s=>{s.addEventListener("click",e=>{const b=e.target.closest(".mi");if(!b)return;S[b.dataset.k]=+b.dataset.v;save();closeMore();render(true)});
+ s.addEventListener("keydown",e=>{const items=[...s.querySelectorAll(".mi")],i=items.indexOf(document.activeElement);if(e.key==="ArrowDown"){e.preventDefault();items[(i+1)%items.length].focus()}if(e.key==="ArrowUp"){e.preventDefault();items[(i+items.length-1)%items.length].focus()}if(e.key==="ArrowLeft"){e.preventDefault();moreM.querySelector(".mi.hl")?.focus()}})});
+$("#moreB").onclick=e=>{e.stopPropagation();moreM.classList.contains("on")?closeMore():openMore()};
+document.addEventListener("pointerdown",e=>{if(!e.target.closest(".menu,#moreB"))closeMore()});
+
+/* ---------- near me ---------- */
+function locate(){if(!navigator.geolocation){toast("Location isn't available in this browser.");return}
+ navigator.geolocation.getCurrentPosition(p=>{me={lat:p.coords.latitude,lng:p.coords.longitude};if(meMk)map.removeLayer(meMk);meMk=L.marker([me.lat,me.lng],{icon:L.divIcon({className:"",html:'<div class="dot"></div>'}),interactive:false}).addTo(map);map.flyTo([me.lat,me.lng],15,{duration:.6});S.sort="me";save();render(true)},
+ ()=>{if(S.sort==="me"){S.sort="best";save();render()}toast("Location is blocked here. Use “Going to” or tap the flag button and pick a spot on the map.")},{timeout:8000,maximumAge:60000})}
+$("#nearB").onclick=locate;$("#pickB").onclick=()=>picking?stopPick():startPick();
+
+/* ---------- command menu ---------- */
+const cmdW=$("#cmdW"),cmdQ=$("#cmdQ"),cmdL=$("#cmdL");let cmdItems=[],cmdSel=0;
+function actions(){return[
+ ["Clear all filters","Action",clearFilters],[S.ev?"Show all, not just EV charging":"Only EV charging","Filter · E",()=>{S.ev=!S.ev;save();render(true)}],
+ [S.fav?"Show all, not just favourites":"Only favourites","Filter · F",()=>{S.fav=!S.fav;save();render(true)}],["Parking near me","Action · N",locate],["Pick destination on map","Action · D",startPick],
+ ["Sort: cheapest","Sort",()=>{S.sort="cost";save();render(true)}],["Sort: most spots left","Sort",()=>{S.sort="spots";save();render(true)}],["Sort: shortest walk","Sort",()=>{S.sort="walk";save();render(true)}],
+ ...Object.entries(KIND).map(([k,v])=>[`Only ${v.toLowerCase()}`,"Filter",()=>{S.kinds=[k];save();render(true)}])]}
+function cmdRender(){const q=cmdQ.value.trim().toLowerCase(),m=s=>!q||s.toLowerCase().includes(q);
+ cmdItems=[...LOTS.filter(l=>m(l.name+" "+l.area)).slice(0,q?8:4).map(l=>[l.name,KIND[l.kind]+" · "+l.area,()=>openLot(l.id)]),...LANDMARKS.filter(x=>m("go to "+x[0])).slice(0,q?5:3).map(x=>["Going to "+x[0],"Destination",()=>setDest(x[0])]),...actions().filter(a=>m(a[0]+" "+a[1]))];
+ cmdSel=Math.min(cmdSel,Math.max(0,cmdItems.length-1));
+ cmdL.innerHTML=cmdItems.length?cmdItems.map((it,i)=>`<li role="option" data-i="${i}" aria-selected="${i===cmdSel}"><span>${esc(it[0])}</span><small>${esc(it[1])}</small></li>`).join(""):'<li aria-disabled="true"><small>No matches</small></li>';
+ cmdL.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"})}
+function cmdOpen(){cmdW.classList.add("on");cmdQ.value="";cmdSel=0;cmdRender();cmdQ.focus()}
+function cmdClose(){cmdW.classList.remove("on")}
+function cmdRun(i){const it=cmdItems[i];if(!it)return;cmdClose();it[2]()}
+cmdQ.oninput=()=>{cmdSel=0;cmdRender()};
+cmdQ.onkeydown=e=>{if(e.key==="ArrowDown"){e.preventDefault();cmdSel=(cmdSel+1)%Math.max(1,cmdItems.length);cmdRender()}else if(e.key==="ArrowUp"){e.preventDefault();cmdSel=(cmdSel-1+cmdItems.length)%Math.max(1,cmdItems.length);cmdRender()}else if(e.key==="Enter"){e.preventDefault();cmdRun(cmdSel)}};
+cmdL.onclick=e=>{const li=e.target.closest("[data-i]");if(li)cmdRun(+li.dataset.i)};
+cmdL.onpointermove=e=>{const li=e.target.closest("[data-i]");if(li&&+li.dataset.i!==cmdSel){cmdSel=+li.dataset.i;cmdL.querySelectorAll("li").forEach(x=>x.setAttribute("aria-selected",x===li))}};
+cmdW.onclick=e=>{if(e.target===cmdW)cmdClose()};
+$("#cmdOpen").onclick=cmdOpen;
+
+/* ---------- keyboard shortcuts ---------- */
+addEventListener("keydown",e=>{const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)&&document.activeElement.type!=="range";
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();cmdW.classList.contains("on")?cmdClose():cmdOpen();return}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"&&!typing&&undoStack.length){e.preventDefault();undoStack.pop().run();return}
+ if(e.key==="Escape"){if(cmdW.classList.contains("on"))return cmdClose();if(moreM.classList.contains("on")){closeMore();$("#moreB").focus();return}if(picking)return stopPick();if(open)return closeSheet();if(typing)document.activeElement.blur();return}
+ if(typing||e.metaKey||e.ctrlKey||e.altKey||cmdW.classList.contains("on"))return;
+ const k=e.key.toLowerCase();if(k==="/"){e.preventDefault();$("#q").focus()}else if(k==="e"){S.ev=!S.ev;save();render(true)}else if(k==="f"){S.fav=!S.fav;save();render(true)}else if(k==="n")locate();else if(k==="d")startPick()});
+
+/* ---------- export rows for the viewer's Markdown export ---------- */
+addEventListener("claude:export",e=>e.detail.setRows("#list",lastRows.map(({l,e:x,c,w})=>({Place:l.name,Area:l.area,Type:KIND[l.kind],Operator:l.op,"Spots (est.)":`~${x.free} of ${l.cap}`,Rate:rateText(l),["Cost for "+durText(S.dur)]:costText(c),Source:l.sample?"Sample":"Green P open data (2019)",Walk:w!=null?w+" min":"",EV:l.ev||""}))));
+
+/* ---------- data: stale-while-revalidate ---------- */
+async function loadFresh(){ // hosted version reads data/parking.json (built from the Green P open dataset); this page falls back to sample data
+ try{const r=await fetch("data/parking.json",{cache:"no-cache"});if(r.ok){const j=await r.json();if(Array.isArray(j.lots))return{v:j.version||"live",lots:j.lots}}}catch(_){}
+ await new Promise(r=>setTimeout(r,350));return{v:DATA_VERSION,lots:ALL_LOTS()}}
+function stamp(){$("#upd").textContent=updatedAt?"Estimates "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""}
+async function boot(){fillDest();syncControls();
+ const cached=store.get("tpm-data",null);
+ if(cached&&Array.isArray(cached.lots)&&cached.v===DATA_VERSION){LOTS=cached.lots;updatedAt=cached.at;render();stamp()}       // stale: draw instantly
+ const fresh=await loadFresh();                                                                          // revalidate
+ if(!cached||cached.v!==fresh.v||JSON.stringify(cached.lots)!==JSON.stringify(fresh.lots)){LOTS=fresh.lots;render(!!cached)}
+ updatedAt=Date.now();try{store.set("tpm-data",{v:fresh.v,lots:fresh.lots,at:updatedAt})}catch(_){}stamp();
+ if(S.dest)setDest(S.dest);
+ const m=location.hash.match(/^#lot-([\w-]+)$/);if(m)openLot(m[1],true);
+ setInterval(()=>{render();refreshSheet();stamp()},60000)}
+
+/* keep state across republishes of this page */
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({S,sel:selected}));
+const start=d=>{if(d&&d.S)S=Object.assign({},DEF,d.S);boot().then(()=>{if(d&&d.sel)openLot(d.sel,true)})};
+hot?.ready?hot.ready(start):start(hot?.data??{});
+}
+</script>
+</body>
+</html>
